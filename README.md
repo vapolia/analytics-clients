@@ -13,7 +13,7 @@ Claude Code: the [`install-client` skill](plugins/analytics-client/skills/instal
 | [.NET](clients/dotnet/README.md) | MAUI, Android, iOS, Windows | `Vapolia.Analytics.Client` |
 | [ASP.NET](clients/dotnet/README.md) | Blazor / ASP.NET Core | `Vapolia.Analytics.Client.AspNetCore` |
 | [Go](clients/go/README.md) | Servers | `github.com/vapolia/analytics-clients/clients/go` |
-| [Node](clients/node/README.md) | Node.js servers and websites, Node 20+ | `@vapolia/analytics-node` |
+| [Node](clients/node/README.md) | Node.js servers and websites, Node 22+ | `@vapolia/analytics-node` |
 | [PHP](clients/php/README.md) | Server-rendered PHP sites, PHP 7.4+ | `clients/php/src/Analytics.php`, one file |
 
 [![NuGet][dotnet-nuget-img]][dotnet-nuget-link]

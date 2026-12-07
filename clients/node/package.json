@@ -16,7 +16,7 @@
     "privacy"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "main": "./dist/cjs/index.js",
   "module": "./dist/esm/index.js",
@@ -50,8 +50,8 @@
     "access": "public"
   },
   "devDependencies": {
-    "@types/node": "^26.6.5",
+    "@types/node": "^26.6.11",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   }
 }

@@ -31,7 +31,7 @@ await client.close();
 4. Declare every event name, property key and context key on the collector's source.
 5. Call `close()` on shutdown. Without it, the buffered events are lost.
 
-Node 20+. No runtime dependency. ESM and CommonJS.
+Node 22+. No runtime dependency. ESM and CommonJS.
 
 ## Install
 
