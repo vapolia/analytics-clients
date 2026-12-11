@@ -302,7 +302,7 @@ Only the declared events and their declared keys are relayed. Anything else is d
 
 The relay keeps 30 events per minute for one visitor address, and drops the rest until the minute ends. An IPv6 address counts as its /64.
 `MaxEventsPerAddress` and `RateWindow` change the ceiling, and `MaxEventsPerAddress = 0` removes it.
-The address is `Connection.RemoteIpAddress`: behind a proxy, add the `ForwardedHeaders` middleware, or every visitor shares the proxy's ceiling.
+The address is `Connection.RemoteIpAddress`: behind a proxy, see [Behind a reverse proxy](#behind-a-reverse-proxy), or every visitor shares the proxy's ceiling.
 
 ```csharp
 app.MapAnalyticsRelay("/api/web/analytics", o =>
@@ -376,8 +376,17 @@ property also carries a build token for a mobile app — the collector tells the
 
 Under a server token, the web client sends the visitor's IP address in `X-Analytics-Client-Address`, read from
 `HttpContext.Connection.RemoteIpAddress`. The collector checks it against public blocklists, answers `204` and stores
-nothing when it is listed, and never stores nor logs the header. Behind a reverse proxy, add the `ForwardedHeaders`
-middleware so that `RemoteIpAddress` is the visitor's address. The address is never written to the spool.
+nothing when it is listed, and never stores nor logs the header. The address is never written to the spool.
+
+#### Behind a reverse proxy
+
+`RemoteIpAddress` is then the proxy's address. The collector drops every event of a proxy at a hosting provider, which is on its
+datacenter blocklist, and the relay limits all visitors as one. Behind one proxy (Kubernetes ingress or gateway, nginx, Traefik, a load
+balancer), set `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` in the deployment's environment: the host then applies `X-Forwarded-For`
+from its last entry. Azure App Service sets it already. Behind a CDN and a proxy, configure `ForwardedHeadersOptions` with
+`ForwardLimit = 2`, clear `KnownIPNetworks` and `KnownProxies`, and call `app.UseForwardedHeaders()` first in the pipeline.
+
+At the first request carrying `X-Forwarded-For` that the middleware did not apply, the client logs a Warning, once per process.
 
 ### Other
 

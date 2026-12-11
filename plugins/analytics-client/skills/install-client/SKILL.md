@@ -15,8 +15,9 @@ the values listed below rather than looking for them.
    build token is required.
 2. Pick the client by where the code runs.
 3. Three calls: start once, track anywhere, expose the opt-out.
-4. Show the welcome popup the device's region calls for, and wire its answer to the opt-out.
-5. Ask the operator to confirm the events arrived: no client can tell you.
+4. For a website, make the visitor's address reach the client, from the hosting architecture.
+5. Show the welcome popup the device's region calls for, and wire its answer to the opt-out.
+6. Ask the operator to confirm the events arrived: no client can tell you.
 
 ## What to ask for first
 
@@ -80,6 +81,33 @@ Two rules that decide most integration bugs:
 **Go is the exception**: it has no device, no lifecycle and no id of its own. The app sends its
 install id, device and context in the RPC payload and the server forwards them. Never derive the id
 from a user id, and never fabricate a device context server-side.
+
+## A website: the visitor's address
+
+A web client reads each visitor's address for two uses. The relay keeps 30 events per minute per address, and under a server token
+the client sends the address to the collector in `X-Analytics-Client-Address`, where it is checked against IP blocklists. Behind a
+reverse proxy, the address the framework gives is the proxy's. The collector finds a hosting provider's address on its datacenter
+list and drops every event with a `204`, and the relay limits all visitors as one address. Nothing on the site reports it.
+
+Settle it while wiring the client, before the first deploy. Read the site's deployment (Helm chart, Kubernetes manifests,
+Dockerfile, nginx or Traefik configuration, hosting platform) to find how many proxies stand between the visitor and the app, and ask
+the developer when the deployment does not say:
+
+| Hosting | ASP.NET Core | Node (Express) | PHP |
+|---|---|---|---|
+| Exposed directly | Nothing | Nothing | Nothing |
+| One proxy: Kubernetes ingress or gateway, nginx, Traefik, a load balancer | `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` in the deployment's environment | `app.set('trust proxy', 1)` and `clientAddress: (req) => req.ip` | `web.clientAddress` returning the last entry of `X-Forwarded-For` |
+| Two proxies: a CDN in front of the proxy, or nginx in the pod behind an ingress | `ForwardedHeadersOptions` with `ForwardLimit = 2`, `KnownIPNetworks` and `KnownProxies` cleared, and `app.UseForwardedHeaders()` first in the pipeline | `app.set('trust proxy', 2)` | the second entry from the right of `X-Forwarded-For` |
+
+- Azure App Service already sets `ASPNETCORE_FORWARDEDHEADERS_ENABLED`.
+- Never read more entries of `X-Forwarded-For` than there are proxies: the ones further left are written by the visitor.
+- Cleared `KnownIPNetworks` and `KnownProxies` trust whoever connects. That holds only when the proxy is the app's sole way in (a
+  network policy, a container port bound to loopback). Otherwise list the proxy's source address as the app sees it, in
+  `KnownProxies` or as a /128 or the cluster's prefix in `KnownIPNetworks`, never a whole hosting provider's range: any server there
+  could then forge its address.
+- To check, a table or log that keeps the client address must show many distinct addresses, none of them a proxy's.
+- At its first request carrying `X-Forwarded-For` that the `ForwardedHeaders` middleware did not apply, the .NET client logs a
+  Warning that names the variable.
 
 ## Counting opens
 
@@ -185,9 +213,6 @@ The .NET, Node and PHP web clients store the visitor id and the answer in two co
 on the host that set them. To share them with the subdomains of a site, set the cookie domain option (`WebOptions.CookieDomain` in
 .NET, `cookieDomain` in Node and PHP) to `.example.com`: the cookies are then named `__Secure-vau` and `__Secure-vau_off`.
 
-The .NET and Node relays keep 30 events per minute for one visitor address. Behind a proxy, give the relay the visitor's address:
-the `ForwardedHeaders` middleware in ASP.NET Core, the `clientAddress` web option in Node.
-
 Both buttons carry the same style, the same size and the same prominence. A refusal placed one level
 below the acceptance is what the CNIL fined Google and Facebook for in 2021.
 
@@ -254,6 +279,9 @@ What you can see from the app:
   prop, a country in `excludedCountries`.
 - `onError` reporting a `401` — the build token is missing, expired or revoked. A `404` — the
   ingestion URL's source segment is wrong.
+- For a website, the .NET client's Warning about `X-Forwarded-For` in the site's logs: see
+  [A website: the visitor's address](#a-website-the-visitors-address).
 
 Everything else is a question for the operator: ask them to confirm the events arrived under the
-names you sent. Sent but absent means the names are not on the list.
+names you sent. Sent but absent means the names are not on the list, or, for a website, that the
+collector refused the visitors' addresses: `rejected_counts` then shows `blocklisted` under the site's server token.

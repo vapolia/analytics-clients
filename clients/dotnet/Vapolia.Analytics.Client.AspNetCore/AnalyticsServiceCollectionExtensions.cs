@@ -91,6 +91,7 @@ public static class AnalyticsServiceCollectionExtensions
     public static IApplicationBuilder UseAnalytics(this IApplicationBuilder app)
         => app.Use(async (context, next) =>
         {
+            ForwardedHeadersCheck.Inspect(context);
             _ = context.RequestServices.GetRequiredService<IInstallContext>().InstallId;
             await next(context);
         });

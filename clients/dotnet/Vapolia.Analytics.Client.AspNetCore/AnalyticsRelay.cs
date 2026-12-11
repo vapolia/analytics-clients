@@ -193,6 +193,7 @@ public static class AnalyticsRelayExtensions
     {
         // Set first: a beacon reads no answer, and the cookie must leave with the headers.
         context.Response.StatusCode = StatusCodes.Status204NoContent;
+        ForwardedHeadersCheck.Inspect(context);
 
         using var body = await ReadBody(context, options.MaxBodyBytes);
         if (body is null)
