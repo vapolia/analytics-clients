@@ -1,6 +1,6 @@
 {
   "name": "@vapolia/analytics",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Expo / React Native client for the Vapolia audience-measurement collector.",
   "license": "MIT",
   "repository": {
@@ -97,12 +97,12 @@
     "access": "public"
   },
   "devDependencies": {
-    "@react-native-async-storage/async-storage": "^3.1.1",
-    "@types/node": "^26.6.11",
-    "@types/react": "^19.3.3",
-    "react-native": "^0.88.1",
+    "@react-native-async-storage/async-storage": "^3.2.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "react-native": "^0.89.1",
     "react-native-builder-bob": "^0.44.1",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }
 }

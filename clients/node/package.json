@@ -1,6 +1,6 @@
 {
   "name": "@vapolia/analytics-node",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Node.js server client for the Vapolia audience-measurement collector: game servers, APIs and websites.",
   "license": "MIT",
   "repository": {
@@ -50,8 +50,8 @@
     "access": "public"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
-    "typescript": "^7.0.2",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }
 }

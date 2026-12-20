@@ -41,9 +41,9 @@
 
   <PropertyGroup>
 
-    <ExtensionsVersion>10.0.15</ExtensionsVersion>
+    <ExtensionsVersion>10.0.16</ExtensionsVersion>
 
-    <ExtensionsVersion Condition="$([MSBuild]::VersionGreaterThanOrEquals($([MSBuild]::GetTargetFrameworkVersion('$(TargetFramework)')), '11.0'))">11.0.0</ExtensionsVersion>
+    <ExtensionsVersion Condition="$([MSBuild]::VersionGreaterThanOrEquals($([MSBuild]::GetTargetFrameworkVersion('$(TargetFramework)')), '11.0'))">11.0.1</ExtensionsVersion>
 
   </PropertyGroup>
 
