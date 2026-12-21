@@ -201,4 +201,4 @@ A GitHub release whose tag is `node-v<version>` publishes the package. The versi
 gh release create node-v1.0.0 --title "Node client 1.0.0" --notes "..."
 ```
 
-A pre-release carries a semver suffix (`node-v1.1.0-beta.1`) and goes out under the `next` dist-tag. The publish is staged: approve it with `npm stage approve <stage-id>`.
+A pre-release carries a semver suffix (`node-v1.1.0-beta.1`) and goes out under the `next` dist-tag.
