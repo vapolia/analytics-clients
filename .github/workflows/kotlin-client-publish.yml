@@ -14,9 +14,14 @@ name: Kotlin client Publish
 #
 # SNAPSHOTs have to be enabled once for the namespace, in the Central Portal: the three dots next to
 # com.vapolia, "Enable SNAPSHOTs".
+#
+# The tag triggers the run: creating the release creates it. A tag pushed without a release fails the check below.
+# To publish an existing tag again:
+#   gh workflow run kotlin-client-publish.yml --ref kotlin-v1.0.1
 on:
-  release:
-    types: [published]
+  push:
+    tags: ['kotlin-v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -29,13 +34,11 @@ jobs:
   publish:
     runs-on: ubuntu-latest
 
-    # A release event carries no tag filter, unlike a tag push, so every client's workflow wakes on
-    # every release of this repository. This is what keeps each one to its own.
-    if: startsWith(github.event.release.tag_name, 'kotlin-v')
+    # A manual run accepts any branch or tag.
+    if: startsWith(github.ref_name, 'kotlin-v')
 
     env:
-      TAG: ${{ github.event.release.tag_name }}
-      PRERELEASE: ${{ github.event.release.prerelease }}
+      TAG: ${{ github.ref_name }}
 
     defaults:
       run:
@@ -52,7 +55,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
 
       - name: Check the tag against VERSION_NAME
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          PRERELEASE=$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)
           declared=$(grep '^VERSION_NAME=' gradle.properties | cut -d= -f2)
           tagged="${TAG#kotlin-v}"
           if [ "$declared" != "$tagged" ]; then

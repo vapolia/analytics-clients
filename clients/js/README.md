@@ -237,8 +237,8 @@ authenticates the run through the trusted publisher declared on npmjs.com, which
 and this workflow file.
 
 Tests and build run on every change, in a separate workflow. Tags are prefixed because this repository also
-carries the Kotlin (`kotlin-v*`) and Swift (bare `1.0.0`, as SwiftPM requires) clients; a release event carries no
-tag filter, so each publish workflow starts by checking its own prefix.
+carries the Kotlin (`kotlin-v*`) and Swift (bare `1.0.0`, as SwiftPM requires) clients.
+Each publish workflow runs only on its own prefix.
 
 ### Pre-releases
 

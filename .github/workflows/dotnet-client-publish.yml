@@ -12,11 +12,13 @@ name: .NET client Publish
 # which is the whole mechanism on nuget.org: a suffixed version is hidden unless a consumer asks for
 # prereleases (`dotnet add package --prerelease`). There is no dist-tag to set.
 #
-# A release is the only trigger: the version check below has nothing to compare against otherwise,
-# and a failed run is re-run from its own page.
+# The tag triggers the run: creating the release creates it. A tag pushed without a release fails the check below.
+# To publish an existing tag again:
+#   gh workflow run dotnet-client-publish.yml --ref dotnet-v1.0.1
 on:
-  release:
-    types: [published]
+  push:
+    tags: ['dotnet-v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -41,13 +43,11 @@ jobs:
       run:
         shell: bash
 
-    # A release event carries no tag filter, unlike a tag push, so every client's workflow wakes on
-    # every release of this repository. This is what keeps each one to its own.
-    if: startsWith(github.event.release.tag_name, 'dotnet-v')
+    # A manual run accepts any branch or tag.
+    if: startsWith(github.ref_name, 'dotnet-v')
 
     env:
-      TAG: ${{ github.event.release.tag_name }}
-      PRERELEASE: ${{ github.event.release.prerelease }}
+      TAG: ${{ github.ref_name }}
 
     permissions:
       contents: read
@@ -57,7 +57,10 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Derive the version from the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          PRERELEASE=$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)
           version="${TAG#dotnet-v}"
 
           # nuget.org is immutable: a version pushed is a version spent, so a beta published without

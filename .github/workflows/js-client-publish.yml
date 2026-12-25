@@ -9,15 +9,17 @@ name: JS client Publish
 # (js-v1.1.0-beta.1), and it goes out under the `next` dist-tag: without that, npm would move `latest`
 # onto the beta and serve it to everyone running `npm i @vapolia/analytics`.
 #
-# A release is the only trigger: the version check below has nothing to compare against otherwise,
-# and a failed run is re-run from its own page.
+# The tag triggers the run: creating the release creates it. A tag pushed without a release fails the check below.
+# To publish an existing tag again:
+#   gh workflow run js-client-publish.yml --ref js-v1.0.1
 #
 # Authentication is npm's trusted publishing, declared on npmjs.com under the package's settings:
 # organisation vapolia, repository analytics-clients, workflow js-client-publish.yml. No token, and
 # renaming this file or moving the repository breaks the publish until the declaration follows.
 on:
-  release:
-    types: [published]
+  push:
+    tags: ['js-v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -35,13 +37,11 @@ jobs:
   publish:
     runs-on: ubuntu-latest
 
-    # A release event carries no tag filter, unlike a tag push, so every client's workflow wakes on
-    # every release of this repository. This is what keeps each one to its own.
-    if: startsWith(github.event.release.tag_name, 'js-v')
+    # A manual run accepts any branch or tag.
+    if: startsWith(github.ref_name, 'js-v')
 
     env:
-      TAG: ${{ github.event.release.tag_name }}
-      PRERELEASE: ${{ github.event.release.prerelease }}
+      TAG: ${{ github.ref_name }}
 
     steps:
       - uses: actions/checkout@v7
@@ -61,7 +61,10 @@ jobs:
       # carrying a suffix that would send it to the `next` dist-tag and never to `latest`.
       - name: Check the tag against package.json
         id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          PRERELEASE=$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)
           declared=$(node -p "require('./package.json').version")
           tagged="${TAG#js-v}"
           if [ "$declared" != "$tagged" ]; then
