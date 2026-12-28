@@ -3,7 +3,10 @@
 overrides:
   image-size: '>=2.0.3'
   uuid: '>=11.1.1'
-  vite: '>=8.3.3'
+  vite: '>=8.3.7'
   brace-expansion: '>=5.0.12'
   source-map-js: '>=1.2.2'
   shell-quote: '>=1.11.0'
+  # Majors above what the parents ask for: check `pnpm build` after a change here.
+  glob: '>=14.0.6'
+  minimatch: '>=11.0.8'
