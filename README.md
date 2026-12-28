@@ -12,7 +12,9 @@ Claude Code: the [`install-client` skill](plugins/analytics-client/skills/instal
 | [JS](clients/js/README.md) | Expo / React Native | `@vapolia/analytics` |
 | [.NET](clients/dotnet/README.md) | MAUI, Android, iOS, Windows | `Vapolia.Analytics.Client` |
 | [ASP.NET](clients/dotnet/README.md) | Blazor / ASP.NET Core | `Vapolia.Analytics.Client.AspNetCore` |
-| [Go](clients/go/README.md) | Servers | `github.com/vapolia/analytics-clients/clients/go` |
+| [Flutter](clients/flutter/README.md) | Flutter 3.24+, iOS and Android | `vapolia_analytics` |
+| [Go](clients/go/README.md) | Servers, and desktop apps on Windows, macOS and Linux | `github.com/vapolia/analytics-clients/clients/go` |
+| [Rust](clients/rust/README.md) | Servers, and desktop apps on Windows, macOS and Linux | `vapolia-analytics`, from the repository |
 | [Node](clients/node/README.md) | Node.js servers and websites, Node 22+ | `@vapolia/analytics-node` |
 | [PHP](clients/php/README.md) | Server-rendered PHP sites, PHP 7.4+ | `clients/php/src/Analytics.php`, one file |
 

@@ -14,7 +14,9 @@ What integrating a client commits you to, country by country, and the welcome po
 
 | Path | Target |
 |---|---|
-| [`go/`](go/README.md) | Go 1.24+, stdlib only, for server-side callers. |
+| [`go/`](go/README.md) | Go 1.24+, stdlib only. `clients/go` for server-side callers, `clients/go/desktop` for Windows, macOS and Linux apps (Wails, Fyne). |
+| [`rust/`](rust/README.md) | Rust 1.89+. Servers, and Windows, macOS and Linux apps (Tauri, egui, iced) with the `desktop` feature. Crate `vapolia-analytics`, from the repository. |
+| [`flutter/`](flutter/README.md) | Flutter 3.24+ on iOS and Android, not the web. Package `vapolia_analytics`. Depends on `shared_preferences` only. |
 | [`kotlin/`](kotlin/README.md) | Android, minSdk 24, no dependencies. Package `com.vapolia.analytics:analytics`. |
 | [`swift/`](swift/README.md) | iOS 15+ and Mac Catalyst, no dependencies, SwiftPM. Ships its own `PrivacyInfo.xcprivacy`. |
 | [`js/`](js/README.md) | Expo and React Native, TypeScript. Package `@vapolia/analytics` on npm. Requires AsyncStorage or a storage passed as `advanced.storage`. The `expo-*` packages are optional. |
@@ -72,11 +74,11 @@ Losses are counted: each client exposes counters and an `onError` callback.
 | Situation | What the client does |
 |---|---|
 | Queue full | Drops the newest event and returns at once. |
-| Own rate window saturated | Drops events until the window ends. `maxEventsPerWindow` (30) counts events in a fixed `rateWindow` (60 s). Zero disables it, and zero is the server default. |
-| `429`, `5xx`, network error | Retries with backoff up to `maxAttempts`. After that, a server client drops the events, and a mobile or JS client keeps them for the next flush. |
+| Own rate window saturated | Drops events until the window ends. `maxEventsPerWindow` (30) counts events in a fixed `rateWindow` (60 s). Zero disables it, and zero is the server default. An event held until the consent answer counts when it is tracked, not when it is sent. |
+| `429`, `5xx`, network error | Retries with backoff up to `maxAttempts`. After that, a server client drops the events, and a mobile, desktop or JS client keeps them for the next flush. |
 | `404` and other `4xx` | Drops the batch at once. |
 
-The mobile and JS clients write unsent events to disk, so a restart resumes them. The JS client writes them a few hundred milliseconds after each event, the mobile clients when the app goes to the background.
+The mobile, desktop and JS clients write unsent events to disk, so a restart resumes them. The JS, Flutter and Rust desktop clients write them a few hundred milliseconds after each event, the Go desktop client after each event, the other mobile clients when the app goes to the background.
 
 Before sending, every client applies the collector's ceilings:
 
@@ -88,7 +90,7 @@ The collector applies the same ceilings on arrival.
 
 ## Options
 
-Every client uses these names. Each language keeps its own type for durations: `TimeSpan` in .NET, `TimeInterval` in Swift, a `…Ms` suffix in Kotlin and JS.
+Every client uses these names. Each language keeps its own type for durations: `TimeSpan` in .NET, `TimeInterval` in Swift, a `…Ms` suffix in Kotlin and JS, `Duration` in Dart and Rust, `time.Duration` in Go.
 
 | Group | Option | Default |
 |---|---|---|

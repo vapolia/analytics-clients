@@ -69,7 +69,7 @@ The Terms link has to reach a privacy policy naming the measurement, the identif
 
 Nothing is sent until the person has answered.
 
-The .NET, Kotlin, Swift and JS clients answer this themselves, from the device locale, whenever
+The .NET, Kotlin, Swift, JS, Flutter, Go desktop and Rust desktop clients answer this themselves, from the device locale, whenever
 `requiresPriorConsent` is left null — `localeRequiresPriorConsent(locale)`, or
 `PriorConsentCountries.LocaleRequiresPriorConsent` in .NET. The list is only as current as the version
 you install. `fr-CA` asks first and `en-CA` does not, which covers Quebec by the language: a
@@ -126,7 +126,9 @@ the device:
 | [JS / Expo](js/README.md) | A random UUID in AsyncStorage, renewed after 390 days |
 | [.NET mobile](dotnet/README.md) | A random GUID in the platform preferences (a file on Windows), renewed after 390 days |
 | [.NET web](dotnet/README.md) | A first-party cookie `__Host-vau`, HttpOnly, **13 months, expiry never refreshed** |
-| [Go](go/README.md) | Nothing: the id is supplied by the app that calls it |
+| [Flutter](flutter/README.md) | A random UUID in `UserDefaults` on iOS and in the app's preferences DataStore on Android, renewed after 390 days |
+| [Go desktop](go/README.md#desktop), [Rust desktop](rust/README.md) | A random UUID in a file of the per-user application data directory, renewed after 390 days. An uninstall leaves it unless the uninstaller deletes the folder |
+| [Go server](go/README.md), [Rust server](rust/README.md) | Nothing: the id is supplied by the app that calls it |
 
 On the web that means naming the cookie, its purpose, its lifetime, and the fact that it is
 first-party and never shared. A cookie is also where a visitor expects to read about it, so this is
@@ -143,7 +145,10 @@ turned on.
 | Swift | `Analytics.isOptedOut = true` |
 | JS / Expo | `await Analytics.setOptedOut(true)` |
 | .NET (both) | `IInstallContext.IsOptedOut = true` — injectable, or `MobileAnalytics.Identity` |
-| Go | None: it belongs in the app that owns the user interface |
+| Flutter | `await Analytics.setOptedOut(true)` |
+| Go desktop | `client.SetOptedOut(true)` |
+| Rust desktop | `analytics.set_opted_out(true)` |
+| Go server, Rust server | None: it belongs in the app that owns the user interface |
 
 Every one of them forgets the installation id, so opting back in later cannot resume the same
 installation. That is deliberate: a refusal that kept the id would only be a pause.
@@ -156,7 +161,7 @@ re-issued.
 
 It must never be, or be derived from: an account id, a user id from your game server, a session id, a
 device id, an advertising id (IDFA/GAID), or a hash of any of them. The clients cannot check this for
-you — the Go client in particular takes whatever id you hand it.
+you — the Go and Rust server clients in particular take whatever id you hand it.
 
 ## What the collector guarantees, so you do not have to
 

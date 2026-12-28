@@ -1,0 +1,73 @@
+name: Rust client Test
+
+# Format, lint and tests. Nothing is published from here.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'clients/rust/**'
+      - '.github/workflows/rust-client-test.yml'
+  pull_request:
+    paths:
+      - 'clients/rust/**'
+      - '.github/workflows/rust-client-test.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-client-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: clients/rust
+    shell: bash
+
+env:
+  # Pinned: a new clippy adds lints, and -D warnings makes them errors.
+  RUST_VERSION: '1.100.1'
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The region setting, the data directory and the file locks differ on each system.
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy
+          rustup default "$RUST_VERSION"
+
+      - run: cargo fmt --check
+
+      # Without a feature is the server client, with all of them the desktop client too.
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - run: cargo build --locked --all-features
+      - run: cargo test --locked
+      - run: cargo test --locked --all-features
+
+  msrv:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # The rust-version of Cargo.toml.
+      - name: Install the oldest supported Rust
+        run: |
+          version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          rustup toolchain install "$version" --profile minimal
+          rustup default "$version"
+
+      - run: cargo check --locked
+      - run: cargo check --locked --all-features

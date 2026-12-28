@@ -1,0 +1,48 @@
+name: Flutter client Test
+
+# Format, analyze and tests.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'clients/flutter/**'
+      - '.github/workflows/flutter-client-test.yml'
+  pull_request:
+    paths:
+      - 'clients/flutter/**'
+      - '.github/workflows/flutter-client-test.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flutter-client-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: clients/flutter
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS also runs the test that reads the region setting through CoreFoundation, which Linux skips.
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.44.0'
+          cache: true
+
+      - run: flutter pub get
+      - run: dart format --output=none --set-exit-if-changed .
+      - run: flutter analyze
+      - run: flutter test

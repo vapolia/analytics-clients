@@ -1,0 +1,55 @@
+[package]
+name = "vapolia-analytics"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Rust client for the Vapolia Analytics audience-measurement collector, for servers and desktop apps. Batches in the background and never blocks the caller."
+license = "MIT"
+authors = ["Vapolia"]
+repository = "https://github.com/vapolia/analytics-clients"
+homepage = "https://github.com/vapolia/analytics-clients/tree/main/clients/rust"
+documentation = "https://docs.rs/vapolia-analytics"
+readme = "README.md"
+keywords = ["analytics", "audience", "measurement", "privacy", "desktop"]
+categories = ["api-bindings", "web-programming::http-client"]
+include = ["src/**", "tests/**", "examples/**", "README.md", "LICENSE.md"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+# The client of a desktop app: install id, consent, opt-out, spool, region setting.
+desktop = ["dep:chrono", "dep:getrandom", "dep:objc2-foundation", "dep:serde_json", "dep:windows-registry"]
+
+[dependencies]
+# Blocking HTTP/1.1 with rustls. gzip, the one other default feature, is left out: the collector answers with no body.
+ureq = { version = "3.5", default-features = false, features = ["rustls"] }
+
+# The UTC offset at an instant, which std does not give.
+chrono = { version = "0.4.42", default-features = false, features = ["clock"], optional = true }
+# The random bits of the install id, which std does not give.
+getrandom = { version = "0.4", optional = true }
+# Reads the identity and spool files back.
+serde_json = { version = "1", optional = true }
+
+# The region setting, without unsafe code.
+[target.'cfg(windows)'.dependencies]
+windows-registry = { version = "0.101", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSLocale", "NSString"], optional = true }
+
+[dev-dependencies]
+serde_json = "1"
+
+[[test]]
+name = "desktop"
+required-features = ["desktop"]
+
+[[example]]
+name = "desktop"
+required-features = ["desktop"]
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"

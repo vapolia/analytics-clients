@@ -1,5 +1,6 @@
 // Package analytics is a Go client for the Vapolia audience-measurement collector
 // (POST {endpoint}/{source}). It is written for server-side callers so it batches in the background and never blocks the caller.
+// A desktop app uses the desktop subpackage, which holds the install id and the opt-out.
 //
 // Two rules this package cannot enforce and the caller must hold up: pass through the install id
 // the device generated, never one derived from a user id or a session, and set Device.Country from
@@ -8,13 +9,11 @@ package analytics
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
-	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
+
+	"github.com/vapolia/analytics-clients/clients/go/internal/sender"
 )
 
 // Logger is what the client reports transport failures to.
@@ -95,7 +94,7 @@ type AdvancedOptions struct {
 // Stats is a snapshot of what the client did since it was created.
 type Stats struct {
 	Accepted uint64 // queued by Track
-	Rejected uint64 // refused by Track: bad install id, excluded country, unusable event name
+	Rejected uint64 // refused by Track: bad install id, excluded country, unusable event name, server event without a token
 	Dropped  uint64 // accepted then lost: full queue, or a request that failed every attempt
 	Sent     uint64 // events the collector answered 2xx for
 	Requests uint64 // requests issued, retries included
@@ -104,102 +103,45 @@ type Stats struct {
 // Client queues events and sends them in the background. Safe for concurrent use.
 type Client struct {
 	opts     Options
-	adv      AdvancedOptions
-	endpoint string
-	source   string
 	excluded map[string]bool
-
-	enabled bool
-
-	queue    chan pending
-	flushReq chan chan struct{}
-	stop     chan struct{}
-	stopOnce sync.Once
-	done     chan struct{}
-
-	// The client's own ceiling, counted in a fixed window. Disabled by default here: one server
-	// process speaks for every visitor, so a per-process ceiling would throttle a whole site.
-	rateMu      sync.Mutex
-	windowStart time.Time
-	windowCount int
-
-	accepted, rejected, dropped, sent, requests atomic.Uint64
-}
-
-type batchKey struct {
-	installID string
-	device    Device
-	// context is the canonical JSON of the batch context. A string, so the key stays comparable and
-	// two identical contexts group into one request.
-	context string
-	// clientAddress is the end client's IP address, sent as X-Analytics-Client-Address. One address
-	// per request, so it is part of the key.
-	clientAddress string
-}
-
-type pending struct {
-	key   batchKey
-	event wireEvent
+	enabled  bool
+	sender   *sender.Sender
 }
 
 // ErrClosed is returned by Flush after Close.
-var ErrClosed = errors.New("analytics: client closed")
+var ErrClosed = sender.ErrClosed
+
+// ClientAddressHeader carries the end client's IP address. The collector reads it under a server
+// token only, so it is not sent without one.
+const ClientAddressHeader = sender.ClientAddressHeader
 
 // New starts a client and its background sender. Close it to flush what is pending.
 func New(opts Options) (*Client, error) {
-	url := strings.TrimRight(strings.TrimSpace(opts.IngestionUrl), "/")
-	if url == "" {
-		return nil, errors.New("analytics: IngestionUrl is required")
-	}
-	// The app's name is the URL's last segment, exactly as in the .NET client.
-	source := url[strings.LastIndex(url, "/")+1:]
-	if source == "" || !strings.Contains(url, "://") {
-		return nil, errors.New("analytics: IngestionUrl must be https://baseUrl/sourceName")
-	}
-
 	adv := opts.Advanced
-	if adv.HTTPClient == nil {
-		adv.HTTPClient = &http.Client{Timeout: 10 * time.Second}
-	}
-	if adv.QueueCapacity <= 0 {
-		adv.QueueCapacity = 4000
-	}
-	if adv.BatchSize <= 0 || adv.BatchSize > MaxEventsPerBatch {
-		adv.BatchSize = MaxEventsPerBatch
-	}
-	if adv.FlushInterval <= 0 {
-		adv.FlushInterval = 30 * time.Second
-	}
-	if adv.RateWindow <= 0 {
-		adv.RateWindow = 60 * time.Second
-	}
-	if adv.MaxAttempts <= 0 {
-		adv.MaxAttempts = 3
-	}
-	if adv.Now == nil {
-		adv.Now = time.Now
+	s, err := sender.New(sender.Config{
+		IngestionURL:       opts.IngestionUrl,
+		Token:              opts.Token,
+		FlushInterval:      adv.FlushInterval,
+		MaxEventsPerWindow: adv.MaxEventsPerWindow,
+		RateWindow:         adv.RateWindow,
+		BatchSize:          adv.BatchSize,
+		QueueCapacity:      adv.QueueCapacity,
+		MaxAttempts:        adv.MaxAttempts,
+		HTTPClient:         adv.HTTPClient,
+		Logger:             adv.Logger,
+		OnError:            adv.OnError,
+		Now:                adv.Now,
+	})
+	if err != nil {
+		return nil, err
 	}
 
-	excluded := make(map[string]bool, len(opts.ExcludedCountries))
-	for _, country := range opts.ExcludedCountries {
-		excluded[strings.ToUpper(strings.TrimSpace(country))] = true
-	}
-
-	c := &Client{
+	return &Client{
 		opts:     opts,
-		excluded: excluded,
+		excluded: sender.CountrySet(opts.ExcludedCountries),
 		enabled:  !opts.IsDebugBuild,
-		adv:      adv,
-		endpoint: url,
-		source:   source,
-		queue:    make(chan pending, adv.QueueCapacity),
-		flushReq: make(chan chan struct{}),
-		stop:     make(chan struct{}),
-		done:     make(chan struct{}),
-	}
-
-	go c.run()
-	return c, nil
+		sender:   s,
+	}, nil
 }
 
 // Track queues one event. It never blocks and returns no error; use Stats to see what was refused
@@ -212,40 +154,47 @@ func (c *Client) Track(installID string, device Device, name string, props map[s
 // TrackContext is Track with the batch context the app reported: what is true of the installation
 // rather than of one event. Every key must be on the source's context whitelist.
 func (c *Client) TrackContext(installID string, device Device, context map[string]any, name string, props map[string]any) {
-	c.track(installID, device, context, nil, "", name, props)
+	c.track(installID, false, device, context, nil, "", name, props)
 }
 
 // track is the one path every Track goes through. tz is the UTC offset of the caller's own user, when
 // the caller knows it, and clientAddress the IP address of that user, when the caller has it.
-func (c *Client) track(installID string, device Device, context map[string]any, tz *int, clientAddress string, name string, props map[string]any) {
+// isServerEvent lets the event leave with no install id.
+func (c *Client) track(installID string, isServerEvent bool, device Device, context map[string]any, tz *int, clientAddress string, name string, props map[string]any) {
 	if !c.enabled {
 		return
 	}
 
-	if !c.withinRate() {
-		c.dropped.Add(1)
-		c.report(nil, fmt.Sprintf("dropping %q: the rate window is saturated", name), false)
+	if ok, _ := c.sender.WithinRate(); !ok {
+		c.sender.Lose()
+		c.sender.Report(nil, fmt.Sprintf("dropping %q: the rate window is saturated", name), false)
 		return
 	}
 
-	id, ok := cleanInstallID(installID)
-	if !ok {
-		c.rejected.Add(1)
-		c.report(nil, fmt.Sprintf("refusing %q: unusable install id", name), true)
+	if isServerEvent && c.opts.Token == "" {
+		c.sender.Reject()
+		c.sender.Report(nil, fmt.Sprintf("refusing %q: a server event needs a token", name), true)
 		return
 	}
 
-	eventName := text(name, MaxValueLength)
+	id, ok := sender.InstallID(installID)
+	if !ok && !isServerEvent {
+		c.sender.Reject()
+		c.sender.Report(nil, fmt.Sprintf("refusing %q: unusable install id", name), true)
+		return
+	}
+
+	eventName := sender.Text(name, MaxValueLength)
 	if eventName == "" {
-		c.rejected.Add(1)
-		c.report(nil, "refusing an event with an unusable name", true)
+		c.sender.Reject()
+		c.sender.Report(nil, "refusing an event with an unusable name", true)
 		return
 	}
 
-	cleanDevice, ok := device.clean(c.excluded)
-	if !ok { // excluded country
-		c.rejected.Add(1)
-		c.report(nil, fmt.Sprintf("refusing %q: excluded country", name), true)
+	country := sender.Country(device.Country)
+	if c.excluded[country] {
+		c.sender.Reject()
+		c.sender.Report(nil, fmt.Sprintf("refusing %q: excluded country", name), true)
 		return
 	}
 
@@ -255,48 +204,23 @@ func (c *Client) track(installID string, device Device, context map[string]any, 
 		context = c.opts.Context()
 	}
 
-	item := pending{
-		key: batchKey{installID: id, device: cleanDevice, context: encodeContext(context), clientAddress: cleanClientAddress(clientAddress)},
-		event: wireEvent{
-			Name:  eventName,
-			Ts:    c.adv.Now().UTC(),
-			Props: cleanProps(props),
-			Tz:    cleanTz(tz),
+	queued := c.sender.Enqueue(sender.Item{
+		Key: sender.Key{
+			InstallID:     id,
+			Country:       country,
+			Context:       sender.EncodeContext(context),
+			ClientAddress: sender.ClientAddress(clientAddress),
 		},
+		Event: sender.Event{
+			Name:  eventName,
+			Ts:    c.sender.Now().UTC(),
+			Props: sender.Scalars(props, MaxPropsPerEvent),
+			Tz:    sender.Tz(tz),
+		},
+	})
+	if !queued {
+		c.sender.Report(nil, fmt.Sprintf("dropping %q: the queue is full", name), false)
 	}
-
-	select {
-	case c.queue <- item:
-		c.accepted.Add(1)
-	default:
-		// Full queue: the collector is unreachable, or slower than we emit.
-		c.dropped.Add(1)
-		c.report(nil, fmt.Sprintf("dropping %q: the queue is full", name), false)
-	}
-}
-
-// withinRate is the client's own ceiling, counted in a fixed window: once it is full everything is
-// dropped until the window ends, rather than queued for a collector that would refuse the whole
-// address. Zero — the default here — disables it.
-func (c *Client) withinRate() bool {
-	if c.adv.MaxEventsPerWindow <= 0 {
-		return true
-	}
-
-	c.rateMu.Lock()
-	defer c.rateMu.Unlock()
-
-	now := c.adv.Now()
-	if now.Sub(c.windowStart) >= c.adv.RateWindow {
-		c.windowStart = now
-		c.windowCount = 0
-	}
-	if c.windowCount >= c.adv.MaxEventsPerWindow {
-		return false
-	}
-
-	c.windowCount++
-	return true
 }
 
 // Session binds an installation, its device and its batch context so call sites only carry the event.
@@ -307,11 +231,20 @@ type Session struct {
 	context   map[string]any
 	tz        *int
 	address   string
+	isServer  bool
 }
 
 // For returns a Session for one installation. The device context is captured as of this call.
 func (c *Client) For(installID string, device Device) Session {
 	return Session{client: c, installID: installID, device: device}
+}
+
+// ServerSession returns a Session for what happens on the server's own side. Its events carry no
+// install id and belong to no installation.
+//
+// The collector accepts them under a server token only, so they are refused when Options.Token is empty.
+func (c *Client) ServerSession() Session {
+	return Session{client: c, isServer: true}
 }
 
 // WithContext returns the same session carrying a batch context.
@@ -340,143 +273,16 @@ func (s Session) Track(name string, props map[string]any) {
 	if s.client == nil {
 		return
 	}
-	s.client.track(s.installID, s.device, s.context, s.tz, s.address, name, props)
+	s.client.track(s.installID, s.isServer, s.device, s.context, s.tz, s.address, name, props)
 }
 
 // Flush sends everything queued so far and waits for it. It returns when the sender is done, when
 // ctx expires, or ErrClosed if the client is already closed.
-func (c *Client) Flush(ctx context.Context) error {
-	ack := make(chan struct{})
-	select {
-	case c.flushReq <- ack:
-	case <-c.done:
-		return ErrClosed
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-
-	select {
-	case <-ack:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
+func (c *Client) Flush(ctx context.Context) error { return c.sender.Flush(ctx) }
 
 // Close stops the sender after one last flush. It returns ctx's error if that flush outlives ctx;
 // the sender stops either way. Calling it twice is safe.
-func (c *Client) Close(ctx context.Context) error {
-	c.stopOnce.Do(func() { close(c.stop) })
-
-	select {
-	case <-c.done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
+func (c *Client) Close(ctx context.Context) error { return c.sender.Close(ctx) }
 
 // Stats returns a snapshot of the counters.
-func (c *Client) Stats() Stats {
-	return Stats{
-		Accepted: c.accepted.Load(),
-		Rejected: c.rejected.Load(),
-		Dropped:  c.dropped.Load(),
-		Sent:     c.sent.Load(),
-		Requests: c.requests.Load(),
-	}
-}
-
-// run owns every buffer, so nothing here needs a lock. Sending happens on this goroutine too: the
-// queue is the buffer, and a single sender keeps one installation's requests in order.
-func (c *Client) run() {
-	defer close(c.done)
-
-	buffers := make(map[batchKey][]wireEvent)
-	ticker := time.NewTicker(c.adv.FlushInterval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case item := <-c.queue:
-			c.buffer(buffers, item)
-
-		case ack := <-c.flushReq:
-			c.drain(buffers)
-			c.flushAll(buffers)
-			close(ack)
-
-		case <-ticker.C:
-			c.flushAll(buffers)
-
-		case <-c.stop:
-			c.drain(buffers)
-			c.flushAll(buffers)
-			return
-		}
-	}
-}
-
-// drain moves everything Track already accepted into the buffers, so a Flush or a Close covers it.
-func (c *Client) drain(buffers map[batchKey][]wireEvent) {
-	for {
-		select {
-		case item := <-c.queue:
-			c.buffer(buffers, item)
-		default:
-			return
-		}
-	}
-}
-
-func (c *Client) buffer(buffers map[batchKey][]wireEvent, item pending) {
-	events := append(buffers[item.key], item.event)
-	if len(events) >= c.adv.BatchSize {
-		delete(buffers, item.key)
-		c.send(item.key, events)
-		return
-	}
-	buffers[item.key] = events
-}
-
-func (c *Client) flushAll(buffers map[batchKey][]wireEvent) {
-	for key, events := range buffers {
-		delete(buffers, key)
-		c.send(key, events)
-	}
-}
-
-func (c *Client) warnf(err error, format string, v ...any) {
-	reason := fmt.Sprintf(format, v...)
-	if c.adv.Logger != nil {
-		c.adv.Logger.Warn("analytics: %s: %v", reason, err)
-	}
-	if c.adv.OnError != nil {
-		c.adv.OnError(err, reason, false)
-	}
-}
-
-// report is the loss path that has no error of its own: a refusal, a full queue, a saturated
-// window. It reaches the log and, when the caller asked for one, OnError.
-func (c *Client) report(err error, reason string, permanent bool) {
-	if c.adv.Logger != nil {
-		if permanent {
-			c.adv.Logger.Error("analytics: %s", reason)
-		} else {
-			c.adv.Logger.Warn("analytics: %s", reason)
-		}
-	}
-	if c.adv.OnError != nil {
-		c.adv.OnError(err, reason, permanent)
-	}
-}
-
-func (c *Client) errorf(err error, format string, v ...any) {
-	reason := fmt.Sprintf(format, v...)
-	if c.adv.Logger != nil {
-		c.adv.Logger.Error("analytics: %s: %v", reason, err)
-	}
-	if c.adv.OnError != nil {
-		c.adv.OnError(err, reason, true)
-	}
-}
+func (c *Client) Stats() Stats { return Stats(c.sender.Stats()) }

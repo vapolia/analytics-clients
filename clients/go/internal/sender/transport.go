@@ -1,4 +1,4 @@
-package analytics
+package sender
 
 import (
 	"bytes"
@@ -8,27 +8,27 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/netip"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// The wire shape of POST /{source}. What describes the device sits on the batch, not on each event.
-// wireBatch is the wire shape of POST /{source}: installId, country, context, events and nothing
+// Batch is the wire shape of POST /{source}: installId, country, context, events and nothing
 // else. The platform and the build come from the Authorization token alone, never the body.
-type wireBatch struct {
-	InstallID string `json:"installId"`
+type Batch struct {
+	// InstallID is absent for a server event, which belongs to no installation.
+	InstallID string `json:"installId,omitempty"`
 
 	Country string `json:"country,omitempty"`
 
 	// Context is already cleaned and canonical JSON. Raw so the batch key can stay a string.
 	Context json.RawMessage `json:"context,omitempty"`
 
-	Events []wireEvent `json:"events"`
+	Events []Event `json:"events"`
 }
 
-type wireEvent struct {
+// Event is one event of a Batch.
+type Event struct {
 	Name  string         `json:"name"`
 	Ts    time.Time      `json:"ts"`
 	Tz    *int           `json:"tz,omitempty"` // minutes east of UTC, apart from Ts which stays UTC
@@ -39,49 +39,63 @@ type wireEvent struct {
 // drains the queue, so a long sleep is paid in dropped events.
 const maxRetryDelay = 5 * time.Second
 
-// send posts one group and accounts for what happened. It never returns an error: retrying a few
-// times, then giving up, is everything that can be done about a failure.
-func (c *Client) send(key batchKey, events []wireEvent) {
-	events = c.fresh(events)
+// send posts one group and accounts for what happened. It returns the events to try again later,
+// always none without KeepUnsent.
+func (s *Sender) send(key Key, events []Event) []Event {
+	events = s.fresh(events)
 	if len(events) == 0 {
-		return
+		return nil
 	}
 
-	body, err := json.Marshal(wireBatch{
-		InstallID: key.installID,
-		Country:   key.device.Country,
-		Context:   rawContext(key.context),
+	body, err := json.Marshal(Batch{
+		InstallID: key.InstallID,
+		Country:   key.Country,
+		Context:   rawContext(key.Context),
 		Events:    events,
 	})
 	if err != nil {
-		c.dropped.Add(uint64(len(events)))
-		c.errorf(err, "encoding a batch of %d events", len(events))
-		return
+		s.drop(len(events))
+		s.errorf(err, "encoding a batch of %d events", len(events))
+		return nil
 	}
 
 	for attempt := 1; ; attempt++ {
-		wait, err := c.post(body, key.clientAddress)
+		if s.purged(key) {
+			s.drop(len(events))
+			return nil
+		}
+
+		wait, err := s.post(body, key.ClientAddress)
 		if err == nil {
-			c.sent.Add(uint64(len(events)))
-			return
+			s.markSent(len(events))
+			return nil
 		}
 
 		var perm permanentError
-		if errors.As(err, &perm) || attempt >= c.adv.MaxAttempts {
-			c.dropped.Add(uint64(len(events)))
-			c.errorf(err, "dropping %d events after %d attempt(s)", len(events), attempt)
-			return
+		permanent := errors.As(err, &perm)
+		if s.cfg.KeepUnsent && !permanent && (attempt >= s.cfg.MaxAttempts || s.stopping()) {
+			// Kept, not dropped: a failed send on a device usually means no network.
+			s.warnf(err, "keeping %d events after %d attempt(s)", len(events), attempt)
+			return events
+		}
+		if permanent || attempt >= s.cfg.MaxAttempts {
+			s.drop(len(events))
+			s.errorf(err, "dropping %d events after %d attempt(s)", len(events), attempt)
+			return nil
 		}
 
-		c.warnf(err, "retrying %d events (attempt %d)", len(events), attempt)
-		if !c.sleep(backoff(attempt, wait)) {
-			// Closing: give the batch one last chance rather than sleeping through the shutdown.
-			if _, err := c.post(body, key.clientAddress); err == nil {
-				c.sent.Add(uint64(len(events)))
-				return
+		s.warnf(err, "retrying %d events (attempt %d)", len(events), attempt)
+		if !s.sleep(backoff(attempt, wait)) {
+			if s.cfg.KeepUnsent {
+				return events
 			}
-			c.dropped.Add(uint64(len(events)))
-			return
+			// Closing: give the batch one last chance rather than sleeping through the shutdown.
+			if _, err := s.post(body, key.ClientAddress); err == nil {
+				s.markSent(len(events))
+				return nil
+			}
+			s.drop(len(events))
+			return nil
 		}
 	}
 }
@@ -91,30 +105,30 @@ func (c *Client) send(key batchKey, events []wireEvent) {
 const ClientAddressHeader = "X-Analytics-Client-Address"
 
 // post issues one request. The returned duration is the server's Retry-After, when it sent one.
-func (c *Client) post(body []byte, clientAddress string) (time.Duration, error) {
-	c.requests.Add(1)
+func (s *Sender) post(body []byte, clientAddress string) (time.Duration, error) {
+	s.requests.Add(1)
 
-	ctx := context.Background()
-	if timeout := c.adv.HTTPClient.Timeout; timeout > 0 {
+	ctx := s.requestCtx
+	if timeout := s.cfg.HTTPClient.Timeout; timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.endpoint, bytes.NewReader(body))
 	if err != nil {
 		return 0, permanentError{err}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	// Only ever a rate-limit ceiling; the collector accepts the batch either way.
-	if c.opts.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.opts.Token)
+	if s.cfg.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+s.cfg.Token)
 		if clientAddress != "" {
 			req.Header.Set(ClientAddressHeader, clientAddress)
 		}
 	}
 
-	resp, err := c.adv.HTTPClient.Do(req)
+	resp, err := s.cfg.HTTPClient.Do(req)
 	if err != nil {
 		return 0, err
 	}
@@ -133,7 +147,7 @@ func (c *Client) post(body []byte, clientAddress string) (time.Duration, error) 
 
 	// 404 means this source is not configured there, 400 that the payload is not what it accepts.
 	case resp.StatusCode == http.StatusNotFound:
-		return 0, permanentError{fmt.Errorf("unknown source %q (404)", c.source)}
+		return 0, permanentError{fmt.Errorf("unknown source %q (404)", s.source)}
 	case resp.StatusCode >= 400 && resp.StatusCode < 500:
 		return 0, permanentError{fmt.Errorf("refused with %d", resp.StatusCode)}
 
@@ -143,28 +157,28 @@ func (c *Client) post(body []byte, clientAddress string) (time.Duration, error) 
 }
 
 // fresh drops what the collector would refuse on arrival.
-func (c *Client) fresh(events []wireEvent) []wireEvent {
-	cutoff := c.adv.Now().UTC().Add(-MaxEventAge)
+func (s *Sender) fresh(events []Event) []Event {
+	cutoff := s.Now().UTC().Add(-MaxEventAge)
 	kept := events[:0]
 	for _, e := range events {
 		if e.Ts.After(cutoff) {
 			kept = append(kept, e)
 		} else {
-			c.dropped.Add(1)
+			s.drop(1)
 		}
 	}
 	return kept
 }
 
 // sleep waits, and reports false if the client was closed meanwhile.
-func (c *Client) sleep(d time.Duration) bool {
+func (s *Sender) sleep(d time.Duration) bool {
 	timer := time.NewTimer(d)
 	defer timer.Stop()
 
 	select {
 	case <-timer.C:
 		return true
-	case <-c.stop:
+	case <-s.stop:
 		return false
 	}
 }
@@ -190,50 +204,6 @@ type permanentError struct{ err error }
 
 func (e permanentError) Error() string { return e.err.Error() }
 func (e permanentError) Unwrap() error { return e.err }
-
-// cleanInstallID accepts the canonical UUID form only, and refuses the nil UUID.
-func cleanInstallID(value string) (string, bool) {
-	id := strings.ToLower(strings.TrimSpace(value))
-	if len(id) != 36 {
-		return "", false
-	}
-
-	isNil := true
-	for i, r := range id {
-		switch i {
-		case 8, 13, 18, 23:
-			if r != '-' {
-				return "", false
-			}
-		default:
-			if !isHex(r) {
-				return "", false
-			}
-			if r != '0' {
-				isNil = false
-			}
-		}
-	}
-
-	if isNil {
-		return "", false
-	}
-	return id, true
-}
-
-func isHex(r rune) bool {
-	return (r >= '0' && r <= '9') || (r >= 'a' && r <= 'f')
-}
-
-// cleanClientAddress returns one IPv4 or IPv6 address, or "". An IPv4-mapped IPv6 address becomes its
-// IPv4 form, and an IPv6 zone is removed.
-func cleanClientAddress(value string) string {
-	addr, err := netip.ParseAddr(strings.TrimSpace(value))
-	if err != nil {
-		return ""
-	}
-	return addr.Unmap().WithZone("").String()
-}
 
 // rawContext turns the canonical text the batch key carries into the JSON the payload embeds. An
 // empty context is absent from the wire, which is what the collector reads as "none".

@@ -499,3 +499,40 @@ func TestClientAddressNeedsAToken(t *testing.T) {
 		t.Fatalf("addresses = %v, want one empty", got)
 	}
 }
+
+func TestServerEventsCarryNoInstallID(t *testing.T) {
+	client, col := newTestClient(t, Options{Token: "server-token"})
+
+	client.ServerSession().Track("season_closed", map[string]any{"players": 12})
+	client.For("", Device{}).Track("app_open", nil) // a missing id stays refused
+	flush(t, client)
+
+	bodies := col.bodies()
+	if len(bodies) != 1 {
+		t.Fatalf("got %d batches, want 1", len(bodies))
+	}
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(bodies[0], &body); err != nil {
+		t.Fatal(err)
+	}
+	if keys := slices.Sorted(maps.Keys(body)); !slices.Equal(keys, []string{"events"}) {
+		t.Errorf("body keys = %v, want events alone", keys)
+	}
+	if stats := client.Stats(); stats.Sent != 1 || stats.Rejected != 1 {
+		t.Errorf("stats = %+v, want 1 sent and 1 rejected", stats)
+	}
+}
+
+func TestAServerEventNeedsAToken(t *testing.T) {
+	client, col := newTestClient(t, Options{})
+
+	client.ServerSession().Track("season_closed", nil)
+	flush(t, client)
+
+	if got := len(col.recorded()); got != 0 {
+		t.Errorf("got %d batches, want none", got)
+	}
+	if got := client.Stats().Rejected; got != 1 {
+		t.Errorf("rejected = %d, want 1", got)
+	}
+}

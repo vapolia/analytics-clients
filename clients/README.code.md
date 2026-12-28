@@ -18,7 +18,10 @@ written for the app integrating a client.
 
 Each client is independent: no shared build, no shared package. A fix in one is ported by hand.
 
-The js client spools continuously because a JS runtime has no `beginBackgroundTask`. The Kotlin and
+The Go server and desktop clients share `clients/go/internal/sender`. In Go and Rust, each running desktop process locks its own
+spool file, and the next start sends the files of ended processes.
+
+The js and Flutter clients spool continuously because their runtimes have no `beginBackgroundTask`. The Kotlin and
 Swift clients hold the install id, the device context and the lifecycle, none of which a server-side
 client has.
 
@@ -32,7 +35,7 @@ lives under `clients/swift/`.
 ## Options
 
 The .NET client is the reference the others follow. Each language keeps its own spelling for
-durations — `TimeSpan` in .NET, `TimeInterval` in Swift, a `…Ms` suffix in Kotlin and JS — and nothing
+durations — `TimeSpan` in .NET, `TimeInterval` in Swift, a `…Ms` suffix in Kotlin and JS, `Duration` in Dart and Rust, `time.Duration` in Go — and nothing
 else varies: same names, same defaults, same nesting under `advanced` and `app`. Adding an option to
 one client without the others is a divergence to fix, not a feature.
 
@@ -45,6 +48,8 @@ one client without the others is a divergence to fix, not a feature.
 | Swift | `swift test`, on macOS, from the repository root where `Package.swift` lives |
 | JS | `pnpm test`, from `clients/js` |
 | Go | `go test ./...`, from `clients/go` |
+| Rust | `cargo test --all-features`, from `clients/rust` |
+| Flutter | `flutter test`, from `clients/flutter` |
 
 The .NET tests run on Microsoft Testing Platform, once per target framework: `net10.0` and `net11.0`.
 

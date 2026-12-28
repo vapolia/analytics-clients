@@ -23,12 +23,21 @@ concurrency:
 defaults:
   run:
     working-directory: clients/go
+    shell: bash
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
 
     steps:
+      # gofmt reports the CRLF line endings git writes on Windows by default.
+      - run: git config --global core.autocrlf false
+        working-directory: .
+
       - uses: actions/checkout@v7
 
       - uses: actions/setup-go@v7
@@ -48,7 +57,12 @@ jobs:
           fi
 
       - run: go vet ./...
+      # The clients need no cgo.
       - run: go build ./...
+        env:
+          CGO_ENABLED: 0
 
-      # -race: the client batches on its own goroutine while the caller keeps posting.
+      # -race: the client batches on its own goroutine while the caller keeps posting. The race detector needs cgo.
       - run: go test -race -count=1 ./...
+        env:
+          CGO_ENABLED: 1

@@ -1,0 +1,6 @@
+.dart_tool/
+build/
+coverage/
+.flutter-plugins-dependencies
+# A package does not commit its lock file: the app that depends on it resolves the versions.
+pubspec.lock
