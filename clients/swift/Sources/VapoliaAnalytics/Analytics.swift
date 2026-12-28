@@ -168,7 +168,7 @@ public final class Analytics: @unchecked Sendable {
         }
 
         guard !identity.isOptedOut else {
-            if !identity.answered {
+            if !identity.answered, admits(name, options: options, counters: counters) {
                 let context = currentContext?() ?? [:]
                 locked {
                     if awaiting.count < Limits.maxEventsPerBatch {
@@ -179,7 +179,22 @@ public final class Analytics: @unchecked Sendable {
             return
         }
 
+        guard admits(name, options: options, counters: counters) else { return }
         send(name, props, context: currentContext?() ?? [:], at: Date(), sender: sender, identity: identity, options: options, counters: counters, device: device)
+    }
+
+    /// Counts one event in the rate window. False when the window is saturated: the event is lost.
+    /// An event held until the consent answer counts when it is tracked, not when it is sent.
+    private func admits(_ name: String, options: AnalyticsOptions, counters: Counters) -> Bool {
+        let isAdmitted = counters.withinRate(
+            limit: options.advanced.maxEventsPerWindow,
+            window: options.advanced.rateWindow,
+            now: Date()
+        )
+        if !isAdmitted {
+            report(options, nil, "dropping \"\(name)\": the rate window is saturated", permanent: false)
+        }
+        return isAdmitted
     }
 
     private func send(
@@ -193,15 +208,6 @@ public final class Analytics: @unchecked Sendable {
         counters: Counters,
         device: Device
     ) {
-        guard counters.withinRate(
-            limit: options.advanced.maxEventsPerWindow,
-            window: options.advanced.rateWindow,
-            now: Date()
-        ) else {
-            report(options, nil, "dropping \"\(name)\": the rate window is saturated", permanent: false)
-            return
-        }
-
         guard let installId = Clean.installId(identity.current()),
               let eventName = Clean.text(name, maxLength: Limits.maxValueLength),
               let cleanDevice = device.cleaned(excluding: options.excludedCountries)

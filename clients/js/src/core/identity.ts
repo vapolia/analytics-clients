@@ -54,29 +54,31 @@ export class Identity {
 
     this.loaded = true;
     this.firstOpenSent = firstOpen === 'true';
-    this.answer = optedOut === null ? null : optedOut !== 'true';
+
+    // Unlike the identifier, a refusal is refreshed on every visit rather than simply bounded: an
+    // opposition must not quietly lapse while the app is still in use. Once lapsed, the question is
+    // unanswered again.
+    if (optedOut === 'true') {
+      const recordedAt = Number.parseInt(optedOutAtRaw ?? '', 10);
+      if (Number.isFinite(recordedAt) && this.now() - recordedAt >= this.refusalLifetimeMs) {
+        optedOut = null;
+        await this.remove(KEY_OPTED_OUT);
+        await this.remove(KEY_OPTED_OUT_AT);
+      } else {
+        this.optedOut = true;
+        this.answer = false;
+        await this.write(KEY_OPTED_OUT_AT, String(this.now()));
+        return;
+      }
+    }
+
+    this.answer = optedOut === null ? null : true;
 
     // Before any answer, `requiresPriorConsent` decides. Nothing is written and no id is minted:
     // an unanswered question is not a refusal.
     if (optedOut === null) {
       this.optedOut = this.requiresPriorConsent;
       if (this.optedOut) return;
-    }
-
-    // Unlike the identifier, a refusal is refreshed on every visit rather than simply bounded: an
-    // opposition must not quietly lapse while the app is still in use.
-    this.optedOut = optedOut === 'true';
-    if (this.optedOut) {
-      const recordedAt = Number.parseInt(optedOutAtRaw ?? '', 10);
-      if (Number.isFinite(recordedAt) && this.now() - recordedAt >= this.refusalLifetimeMs) {
-        this.optedOut = false;
-        this.answer = null;
-        await this.remove(KEY_OPTED_OUT);
-        await this.remove(KEY_OPTED_OUT_AT);
-      } else {
-        await this.write(KEY_OPTED_OUT_AT, String(this.now()));
-        return;
-      }
     }
 
     const today = this.now();

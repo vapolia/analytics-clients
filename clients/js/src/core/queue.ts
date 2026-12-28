@@ -76,16 +76,12 @@ export class Queue {
 
   /**
    * Queues one event. Never blocks, never throws, never reports an error. `getStats` is where losses
-   * show up.
+   * show up. `at` dates an event held until the consent answer, which `admits` already counted.
    */
   track(device: Device, name: string, props?: Props, context?: Props, at?: number): void {
     if (this.stopped) return;
 
-    if (!this.withinRate()) {
-      this.stats.dropped += 1;
-      this.report(undefined, `dropping "${name}": the rate window is saturated`, false);
-      return;
-    }
+    if (at === undefined && !this.admits(name)) return;
 
     const eventName = text(name, MAX_VALUE_LENGTH);
     const cleanedDevice = cleanDevice(device, this.options.excludedCountries);
@@ -120,6 +116,15 @@ export class Queue {
     } else {
       this.scheduleSpool();
     }
+  }
+
+  /** Counts one event in the rate window. False when the window is saturated: the event is lost. */
+  admits(name: string): boolean {
+    if (this.withinRate()) return true;
+
+    this.stats.dropped += 1;
+    this.report(undefined, `dropping "${name}": the rate window is saturated`, false);
+    return false;
   }
 
   /**

@@ -49,7 +49,7 @@ internal class AnalyticsClient(
 
     /**
      * Queues one event. Never blocks, never throws, never reports an error. [stats] is where losses
-     * show up.
+     * show up. [at] dates an event held until the consent answer, which [admits] already counted.
      */
     fun track(
         installId: String,
@@ -59,10 +59,7 @@ internal class AnalyticsClient(
         context: String = "{}",
         at: Long? = null,
     ) {
-        if (!withinRate()) {
-            dropped.incrementAndGet()
-            return
-        }
+        if (at == null && !admits()) return
 
         val id = Clean.installId(installId)
         val eventName = Clean.text(name, MAX_VALUE_LENGTH)
@@ -91,6 +88,9 @@ internal class AnalyticsClient(
             )
         )
     }
+
+    /** Counts one event in the rate window. False when the window is saturated: the event is lost. */
+    fun admits(): Boolean = withinRate().also { if (!it) dropped.incrementAndGet() }
 
     /**
      * The client's own ceiling, counted in a fixed window: once the window is full everything is

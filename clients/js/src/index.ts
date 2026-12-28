@@ -141,7 +141,11 @@ export function track(name: string, props?: Props): void {
   }
 
   if (running.identity.isOptedOut()) {
-    if (running.identity.consentAnswer() === null && awaiting.length < MAX_EVENTS_PER_BATCH)
+    if (
+      running.identity.consentAnswer() === null &&
+      running.queue.admits(name) &&
+      awaiting.length < MAX_EVENTS_PER_BATCH
+    )
       awaiting.push({ name, props, context: running.context(), at: Date.now() });
     return;
   }

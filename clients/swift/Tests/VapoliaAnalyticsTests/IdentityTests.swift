@@ -72,6 +72,17 @@ final class IdentityTests: XCTestCase {
         XCTAssertNil(identity.consentAnswer, "a lapsed refusal asks the question again")
     }
 
+    /// A country that asks first stays unmeasured from the first read after the lapse.
+    func testALapsedRefusalUnderAConsentRegimeStaysOptedOut() {
+        let clock = Clock(Date(timeIntervalSince1970: 1_700_000_000))
+        let identity = identity(now: clock.read, refusalLifetime: 100, requiresPriorConsent: true)
+        identity.isOptedOut = true
+
+        clock.advance(101)
+        XCTAssertTrue(identity.isOptedOut)
+        XCTAssertNil(identity.consentAnswer)
+    }
+
     func testTheIdIsReissuedOnceItsLifetimeIsSpent() {
         let start = Date(timeIntervalSince1970: 1_700_000_000)
         let clock = Clock(start)

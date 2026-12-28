@@ -23,6 +23,19 @@ class ConsentAnswerTest {
         now += 101
         assertNull("a lapsed refusal asks the question again", identity.consentAnswer())
     }
+
+    @Test
+    fun `a lapsed refusal follows the regime from the first read`() {
+        for (requiresPriorConsent in listOf(true, false)) {
+            var now = 1_000L
+            val identity = InstallIdentity(MemoryPrefs(), { now }, refusalLifetimeMs = 100, requiresPriorConsent = requiresPriorConsent)
+            identity.isOptedOut = true
+
+            now += 101
+            assertEquals(requiresPriorConsent, identity.isOptedOut)
+            assertNull(identity.consentAnswer())
+        }
+    }
 }
 
 /** The subset of [SharedPreferences] that [InstallIdentity] uses, in memory. */

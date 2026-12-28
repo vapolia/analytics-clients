@@ -46,6 +46,29 @@ public class AwaitingConsentTests
     }
 
     [TestMethod]
+    public async Task HeldEventsCountWhenTrackedNotWhenSent()
+    {
+        var clock = new MovableClock(DateTimeOffset.UtcNow);
+        var options = Options();
+        options.AdvancedOptions.MaxEventsPerWindow = 3;
+        await using var sender = new Sender(options, new FakeCollector(), null, NullLogger.Instance, clock);
+        var identity = new Identity();
+        var analytics = new Analytics(sender, identity, holdsUnanswered: true);
+
+        for (var minute = 0; minute < 3; minute++)
+        {
+            for (var i = 0; i < 4; i++)
+                analytics.Track("app_open");
+            clock.Advance(TimeSpan.FromSeconds(61));
+        }
+        identity.IsOptedOut = false;
+        analytics.Answered(accepted: true);
+
+        Assert.AreEqual(9, sender.Stats.Accepted);
+        Assert.AreEqual(3, sender.Stats.Dropped);
+    }
+
+    [TestMethod]
     public async Task ARefusalDropsIt()
     {
         var collector = new FakeCollector();

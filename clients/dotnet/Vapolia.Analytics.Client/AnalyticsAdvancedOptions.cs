@@ -87,6 +87,8 @@ public sealed class AnalyticsAdvancedOptions
             QueueCapacity = Replaced(nameof(QueueCapacity), QueueCapacity, ">= 1", defaults.QueueCapacity);
         if (MaxAttempts < 1)
             MaxAttempts = Replaced(nameof(MaxAttempts), MaxAttempts, ">= 1", 1);
+        if (OptOutLifetime <= TimeSpan.Zero)
+            OptOutLifetime = Replaced(nameof(OptOutLifetime), OptOutLifetime, "> 0", defaults.OptOutLifetime);
         if (SpoolCapacity < 0)
             SpoolCapacity = Replaced(nameof(SpoolCapacity), SpoolCapacity, ">= 0", 0);
 

@@ -9,7 +9,8 @@ export interface WireEvent {
 
 /** What groups events into one request. */
 export interface BatchKey {
-  installId: string;
+  /** Absent for a server event, which belongs to no installation. */
+  installId?: string;
   country?: string;
   /** Canonical JSON of the cleaned context, `{}` when there is none. */
   context: string;
@@ -18,7 +19,7 @@ export interface BatchKey {
 
 /** The key as a string: same installation, country, context and address. */
 export function keyOf(key: BatchKey): string {
-  return JSON.stringify([key.installId, key.country ?? null, key.context, key.clientAddress ?? null]);
+  return JSON.stringify([key.installId ?? null, key.country ?? null, key.context, key.clientAddress ?? null]);
 }
 
 /** Canonical JSON of a cleaned context: its keys are already sorted by `clean.props`. */

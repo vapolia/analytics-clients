@@ -72,6 +72,28 @@ describe('Identity', () => {
     expect(later.isFirstOpenPending()).toBe(false);
   });
 
+  it('asks again after a lapsed refusal, and stores no id in a country that asks first', async () => {
+    const storage = new MemoryStorage();
+    let now = Date.now();
+    const start = async (requiresPriorConsent: boolean) => {
+      const identity = new Identity(storage, () => now, undefined, undefined, undefined, requiresPriorConsent);
+      await identity.load();
+      return identity;
+    };
+    await (await start(true)).setOptedOut(true);
+
+    now += 391 * DAY_MS;
+    const lapsed = await start(true);
+    expect(lapsed.consentAnswer()).toBeNull();
+    expect(lapsed.isOptedOut()).toBe(true);
+    expect(lapsed.current()).toBeUndefined();
+    expect(await storage.getItem('vapolia.analytics.installId')).toBeNull();
+
+    const exempt = await start(false);
+    expect(exempt.isOptedOut()).toBe(false);
+    expect(installId(exempt.current())).toBeDefined();
+  });
+
   it('forgets the id when opting out, and issues a new one when opting back in', async () => {
     const storage = new MemoryStorage();
     const identity = new Identity(storage);

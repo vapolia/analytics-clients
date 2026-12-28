@@ -15,6 +15,7 @@ public class OptionsTests
             QueueCapacity = 0,
             MaxAttempts = 0,
             SpoolCapacity = -1,
+            OptOutLifetime = TimeSpan.Zero,
         };
 
         options.Normalize(null);
@@ -26,6 +27,7 @@ public class OptionsTests
         Assert.AreEqual(4000, options.QueueCapacity);
         Assert.AreEqual(1, options.MaxAttempts);
         Assert.AreEqual(0, options.SpoolCapacity);
+        Assert.AreEqual(TimeSpan.FromDays(390), options.OptOutLifetime);
     }
 
     [TestMethod]

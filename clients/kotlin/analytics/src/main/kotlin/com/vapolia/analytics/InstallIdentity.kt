@@ -90,7 +90,7 @@ internal class InstallIdentity(
             val recordedAt = prefs.getLong(KEY_OPTED_OUT_AT, 0).takeIf { it > 0 } ?: now
             if (now - recordedAt >= refusalLifetimeMs) {
                 prefs.edit().remove(KEY_OPTED_OUT).remove(KEY_OPTED_OUT_AT).apply()
-                return false
+                return requiresPriorConsent
             }
 
             prefs.edit().putLong(KEY_OPTED_OUT_AT, now).apply()

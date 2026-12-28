@@ -64,6 +64,24 @@ describe('Client', () => {
     expect(client.stats().rejected).toBe(4);
   });
 
+  it('sends a server event with no install id, under a token only', async () => {
+    const { requests, fetcher } = collector();
+    const client = newClient(fetcher, { token: 'server-token' });
+    client.serverSession().track('season_closed');
+    client.for('').track('app_open');
+    await client.flush();
+
+    expect(requests).toHaveLength(1);
+    expect(Object.keys(requests[0]!.body)).toEqual(['events']);
+    expect(client.stats()).toMatchObject({ sent: 1, rejected: 1 });
+
+    const withoutToken = newClient(fetcher, { token: undefined });
+    withoutToken.serverSession().track('season_closed');
+    await withoutToken.flush();
+    expect(requests).toHaveLength(1);
+    expect(withoutToken.stats().rejected).toBe(1);
+  });
+
   it('drops non-scalar props and cleans keys like values', async () => {
     const { requests, fetcher } = collector();
     const client = newClient(fetcher);

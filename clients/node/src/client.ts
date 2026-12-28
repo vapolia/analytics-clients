@@ -89,6 +89,15 @@ export class Client {
     return new Session(this, { installId, device });
   }
 
+  /**
+   * A session for what happens on the server's own side. Its events carry no install id and belong to
+   * no installation. The collector accepts them under a server token only, so they are refused when
+   * the `token` option is not set.
+   */
+  serverSession(): Session {
+    return new Session(this, { installId: '', device: undefined, isServer: true });
+  }
+
   /** Sends everything buffered so far and resolves once the collector answered. */
   flush(): Promise<void> {
     this.flushAll();
@@ -134,7 +143,8 @@ export class Client {
     tz: number | undefined,
     clientAddress: string | undefined,
     name: string,
-    props: Props | undefined
+    props: Props | undefined,
+    isServerEvent = false
   ): void {
     try {
       if (!this.enabled || this.closing) return;
@@ -145,8 +155,14 @@ export class Client {
         return;
       }
 
-      const id = clean.installId(installId);
-      if (id === undefined) {
+      if (isServerEvent && this.options.token === undefined) {
+        this.counters.rejected += 1;
+        this.report(undefined, `refusing "${name}": a server event needs a token`, true);
+        return;
+      }
+
+      const id = isServerEvent ? undefined : clean.installId(installId);
+      if (id === undefined && !isServerEvent) {
         this.counters.rejected += 1;
         this.report(undefined, `refusing "${name}": unusable install id`, true);
         return;
@@ -322,6 +338,7 @@ interface SessionState {
   context?: Props;
   tz?: number;
   clientAddress?: string;
+  isServer?: boolean;
 }
 
 /** An installation, its device, its batch context and its end client's address, bound once. */
@@ -350,7 +367,7 @@ export class Session {
   }
 
   track(name: string, props?: Props): void {
-    const { installId, device, context, tz, clientAddress } = this.state;
-    this.client.enqueue(installId, device, context, tz, clientAddress, name, props);
+    const { installId, device, context, tz, clientAddress, isServer } = this.state;
+    this.client.enqueue(installId, device, context, tz, clientAddress, name, props, isServer);
   }
 }

@@ -47,6 +47,7 @@ npm i @vapolia/analytics-node
 | `track(installId, device, name, props?)` | Queues one event. Never throws, never blocks. |
 | `trackContext(installId, device, context, name, props?)` | Same, with the batch context. |
 | `for(installId, device?)` → `Session` | The installation and device bound once. |
+| `serverSession()` → `Session` | A session for the server's own events. See [Server events](#server-events). |
 | `Session.withContext(context)` | Batch context: what is true of the installation, a plan or a finished tutorial. |
 | `Session.withTimeZone(minutes)` | The user's offset in minutes east of UTC, as the app reported it. Out of UTC−12:00..UTC+14:00, it is dropped. |
 | `Session.withClientAddress(ip)` | The end client's IPv4 or IPv6 address. See [Client address](#client-address). |
@@ -165,6 +166,16 @@ The relay keeps 30 events per minute for one visitor address, and drops the rest
 The address is the socket's peer, or what the `clientAddress` web option returns. Behind a proxy, and with the Fetch API handler, set `clientAddress`: a visitor with no address is not limited.
 
 The browser side is the snippet in the [ASP.NET Core README](https://github.com/vapolia/analytics-clients/blob/main/clients/dotnet/README.md#web-relay-for-a-javascript-front-end).
+
+## Server events
+
+What happens on the server's own side, a season closed or a wake-up sent, carries no install id and needs a server token:
+
+```ts
+client.serverSession().track('season_closed');
+```
+
+These events belong to no installation: never put a player's install id in their properties. Without `token`, the client refuses them and counts them in `rejected`.
 
 ## Client address
 

@@ -115,7 +115,7 @@ object Analytics {
         }
 
         if (installIdentity.isOptedOut) {
-            if (!installIdentity.answered())
+            if (!installIdentity.answered() && sender.admits())
                 synchronized(awaiting) {
                     if (awaiting.size < MAX_EVENTS_PER_BATCH)
                         awaiting += Awaiting(name, props, encodeContext(context?.invoke(), contextEncoder), System.currentTimeMillis())

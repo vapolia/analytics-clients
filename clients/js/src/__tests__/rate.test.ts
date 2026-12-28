@@ -40,6 +40,22 @@ describe('the per-window ceiling', () => {
     expect(sender.getStats().accepted).toBe(4);
   });
 
+  it('counts held events when they are tracked, not when an acceptance sends them', () => {
+    now = 1_757_500_000_000;
+    const sender = queue(3);
+    const held: number[] = [];
+    for (let minute = 0; minute < 3; minute += 1) {
+      for (let index = 0; index < 4; index += 1) if (sender.admits('app_open')) held.push(now);
+      now += 61_000;
+    }
+    expect(held).toHaveLength(9);
+
+    for (const at of held) sender.track(device, 'app_open', undefined, undefined, at);
+
+    expect(sender.getStats().accepted).toBe(9);
+    expect(sender.getStats().dropped).toBe(3);
+  });
+
   it('is disabled by zero', () => {
     now = 1_757_500_000_000;
     const sender = queue(0);

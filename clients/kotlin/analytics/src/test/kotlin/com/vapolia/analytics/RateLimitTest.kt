@@ -57,6 +57,23 @@ class RateLimitTest {
     }
 
     @Test
+    fun `held events count when they are tracked, not when an acceptance sends them`() {
+        val client = client(maxEventsPerWindow = 3)
+        val held = mutableListOf<Long>()
+        repeat(3) {
+            repeat(4) { if (client.admits()) held += now }
+            now += 61_000
+        }
+        assertEquals(9, held.size)
+        assertEquals(3L, client.stats().dropped)
+
+        held.forEach { client.track(installId, device, "app_open", null, at = it) }
+
+        assertEquals(9L, client.stats().accepted)
+        assertEquals(3L, client.stats().dropped)
+    }
+
+    @Test
     fun `zero disables the ceiling`() {
         val client = client(maxEventsPerWindow = 0)
 

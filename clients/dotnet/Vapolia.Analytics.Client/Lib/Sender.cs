@@ -69,14 +69,23 @@ sealed class Sender : IAsyncDisposable
 
     readonly System.Collections.Concurrent.ConcurrentDictionary<(string, string, string), byte> droppedProps = new();
 
-    /// <summary>Queues one event. Never blocks, never throws: a refusal is only a counter.</summary>
-    public void Track(Pending pending)
+    /// <summary>Counts one event in the rate window. False when the window is saturated: the event is lost.</summary>
+    public bool Admits()
     {
-        if (!WithinRate())
-        {
-            Interlocked.Increment(ref dropped);
+        if (WithinRate())
+            return true;
+
+        Interlocked.Increment(ref dropped);
+        return false;
+    }
+
+    /// <summary>Queues one event. Never blocks, never throws: a refusal is only a counter.</summary>
+    /// <param name="pending">The event.</param>
+    /// <param name="isAdmitted">True for an event held until the consent answer, which <see cref="Admits"/> already counted.</param>
+    public void Track(Pending pending, bool isAdmitted = false)
+    {
+        if (!isAdmitted && !Admits())
             return;
-        }
 
         if (Volatile.Read(ref held) >= options.AdvancedOptions.QueueCapacity || !channel.Writer.TryWrite(new Command(pending, null, false)))
         {

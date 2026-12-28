@@ -26,6 +26,9 @@ sealed class Analytics(
 
         if (awaiting is not null && identity.ConsentAnswer is null && identity.IsOptedOut)
         {
+            if (!sender.Admits())
+                return;
+
             lock (awaiting)
                 if (awaiting.Count < Clean.MaxEventsPerBatch)
                     awaiting.Add((name, props, CurrentContext(), now, tz));
@@ -50,10 +53,10 @@ sealed class Analytics(
 
         if (accepted)
             foreach (var e in held)
-                Send(e.Name, e.Props, e.Context, e.At, e.Tz);
+                Send(e.Name, e.Props, e.Context, e.At, e.Tz, isAdmitted: true);
     }
 
-    void Send(string name, IReadOnlyDictionary<string, object?>? props, string batchContext, DateTimeOffset at, int? tz)
+    void Send(string name, IReadOnlyDictionary<string, object?>? props, string batchContext, DateTimeOffset at, int? tz, bool isAdmitted = false)
     {
         var installId = Clean.InstallId(identity.InstallId);
         var eventName = Clean.Text(name, Clean.MaxValueLength);
@@ -67,7 +70,7 @@ sealed class Analytics(
 
         sender.Track(new Pending(
             new BatchKey(installId, device, batchContext, Clean.IpAddress(identity.ClientAddress)),
-            new Event(eventName.ToString(), at, Clean.Props(props, dropped: (key, reason) => sender.ReportDroppedProp(name, key, reason)), tz)));
+            new Event(eventName.ToString(), at, Clean.Props(props, dropped: (key, reason) => sender.ReportDroppedProp(name, key, reason)), tz)), isAdmitted);
     }
 
     /// <summary>

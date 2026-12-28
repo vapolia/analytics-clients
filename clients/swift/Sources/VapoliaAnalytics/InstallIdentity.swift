@@ -116,7 +116,7 @@ final class InstallIdentity: @unchecked Sendable {
             guard now().timeIntervalSince(recordedAt) < refusalLifetime else {
                 defaults.removeObject(forKey: Keys.optedOut)
                 defaults.removeObject(forKey: Keys.optedOutAt)
-                return false
+                return requiresPriorConsent
             }
 
             defaults.set(now(), forKey: Keys.optedOutAt)

@@ -16,11 +16,11 @@ sealed class MobileInstallContext : IMobileInstallContext
     const string KeyId = "vapolia.analytics.installId";
     const string KeyIssuedAt = "vapolia.analytics.installIdIssuedAt";
     const string KeyFirstSeen = "vapolia.analytics.firstSeen";
-    const string KeyOptedOut = "vapolia.analytics.optedOut";
     // Survives an opposition, unlike firstSeen: holds no identifier, only that first_open was due once.
     const string KeyFirstRunDone = "vapolia.analytics.firstRunDone";
 
     readonly AnalyticsOptions options;
+    readonly StoredAnswer answer;
     readonly Lock gate = new();
     
     string? country;
@@ -28,7 +28,11 @@ sealed class MobileInstallContext : IMobileInstallContext
 
     /// <summary>Reads and renews the id according to <see cref="AnalyticsAdvancedOptions.InstallIdLifetime"/>.</summary>
     /// <param name="options">The same options the sender was given.</param>
-    public MobileInstallContext(AnalyticsOptions options) => this.options = options;
+    public MobileInstallContext(AnalyticsOptions options)
+    {
+        this.options = options;
+        answer = new StoredAnswer(Preferences.Get, Preferences.Set, Preferences.Remove, options.AdvancedOptions.OptOutLifetime);
+    }
 
     /// <summary>
     /// The right of opposition. Turning it on forgets the id, so opting back in cannot resume the same
@@ -37,22 +41,19 @@ sealed class MobileInstallContext : IMobileInstallContext
     /// Before any answer it reads <see cref="AnalyticsOptions.RequiresPriorConsent"/>, or the regime
     /// of the device locale when that is null. Nothing is written then: an unanswered question is not
     /// a refusal, and the id is minted by <see cref="InstallId"/>, which an opted-out client never
-    /// reaches.
+    /// reaches. A refusal lapses into an unanswered question once the app has not been used for
+    /// <see cref="AnalyticsAdvancedOptions.OptOutLifetime"/>.
     /// </summary>
     public bool IsOptedOut
     {
-        get => Preferences.Get(KeyOptedOut) switch
-        {
-            null => RequiresPriorConsent,
-            var answer => answer == "true",
-        };
+        get => answer.IsOptedOut ?? RequiresPriorConsent;
         set
         {
             bool unanswered;
             lock (gate)
             {
-                unanswered = Preferences.Get(KeyOptedOut) is null;
-                Preferences.Set(KeyOptedOut, value ? "true" : "false");
+                unanswered = answer.IsOptedOut is null;
+                answer.IsOptedOut = value;
                 if (value)
                 {
                     Preferences.Remove(KeyId);
@@ -72,11 +73,7 @@ sealed class MobileInstallContext : IMobileInstallContext
     /// The person's answer to the consent question: true accepted, false refused, null not answered
     /// yet. While it is null, <see cref="IsOptedOut"/> reads <see cref="AnalyticsOptions.RequiresPriorConsent"/>.
     /// </summary>
-    public bool? ConsentAnswer => Preferences.Get(KeyOptedOut) switch
-    {
-        null => null,
-        var answer => answer != "true",
-    };
+    public bool? ConsentAnswer => !answer.IsOptedOut;
 
     /// <summary>
     /// <see cref="AnalyticsOptions.RequiresPriorConsent"/>, or the regime of the device locale when
