@@ -266,7 +266,14 @@ Without one, a batch carries `country` alone, and the collector measures none of
 The collector limits per client address. An app never notices. A website or a game server is one
 address for all of its users and will be throttled.
 
-The answer is a server token, which the operator issues: the limit then partitions on it. Set it as
+The answer is a server token: the limit then partitions on it.
+
+On Kubernetes, or another platform that gives the server an OIDC token, store none. Pass an `OidcTokenProvider` as the client's token provider: it
+obtains a token of 24 hours and renews it. Ask the operator for an `issuance.oidc` rule, with the issuer, its public keys and the service account. The .NET, Node, Go,
+PHP and Rust clients have it: see
+[A server token renewed by itself](https://github.com/vapolia/analytics-clients/blob/main/clients/README.md#a-server-token-renewed-by-itself).
+
+Elsewhere, the operator issues a fixed token. Set it as
 `AnalyticsOptions.Token` (.NET), `Options.Token` (Go) or `Options::token` (Rust). Never ship one inside a mobile or desktop app — a key
 in a binary is extractable, and whoever extracts it spends everyone's quota.
 

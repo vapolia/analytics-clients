@@ -25,6 +25,10 @@ type Config struct {
 	IngestionURL string
 	Token        string
 
+	// TokenProvider replaces Token. The events of a request it gives no accepted token for are kept
+	// for the next flush. Optional.
+	TokenProvider TokenProvider
+
 	FlushInterval      time.Duration
 	MaxEventsPerWindow int
 	RateWindow         time.Duration
@@ -46,6 +50,12 @@ type Config struct {
 	// MaySend is asked before the spool is read and before each group leaves. False forgets
 	// everything held, an error keeps it for the next flush. Optional.
 	MaySend func() (bool, error)
+}
+
+// TokenProvider is analytics.TokenProvider, which documents it.
+type TokenProvider interface {
+	Token(ctx context.Context) (string, error)
+	Invalidate(token string)
 }
 
 // Spool persists the events a device holds. The sender calls it from one goroutine.
@@ -179,7 +189,7 @@ func (s *Sender) Now() time.Time { return s.cfg.Now() }
 // Enqueue queues one event without blocking. It reports false, and counts the loss, when the queue
 // is full: the collector is unreachable, or slower than the caller emits.
 func (s *Sender) Enqueue(item Item) bool {
-	if s.cfg.KeepUnsent && s.held.Load() >= int64(s.cfg.QueueCapacity) {
+	if (s.cfg.KeepUnsent || s.cfg.TokenProvider != nil) && s.held.Load() >= int64(s.cfg.QueueCapacity) {
 		s.dropped.Add(1)
 		return false
 	}
@@ -328,6 +338,9 @@ func (s *Sender) run() {
 		case <-s.stop:
 			s.drain()
 			s.flushAll()
+			if !s.cfg.KeepUnsent {
+				s.dropBuffers()
+			}
 			return
 		}
 	}
@@ -375,6 +388,19 @@ func (s *Sender) buffer(item Item) {
 	}
 }
 
+// dropBuffers counts as lost what a closing server still holds for want of a token.
+func (s *Sender) dropBuffers() {
+	count := 0
+	for _, events := range s.buffers {
+		count += len(events)
+	}
+	clear(s.buffers)
+	if count > 0 {
+		s.drop(count)
+		s.Report(nil, fmt.Sprintf("dropping %d events: closed without a token", count), true)
+	}
+}
+
 func (s *Sender) flushAll() {
 	s.offline = false
 	keys := make([]Key, 0, len(s.buffers))
@@ -392,13 +418,6 @@ func (s *Sender) flushAll() {
 
 // sendGroup sends the events of one key. It reports false when some are kept for the next flush.
 func (s *Sender) sendGroup(key Key) bool {
-	if !s.cfg.KeepUnsent {
-		events := s.buffers[key]
-		delete(s.buffers, key)
-		s.send(key, events)
-		return true
-	}
-
 	if s.cfg.MaySend != nil && !s.purged(key) {
 		allowed, err := s.cfg.MaySend()
 		if err != nil {

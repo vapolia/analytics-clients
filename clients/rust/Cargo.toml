@@ -18,6 +18,8 @@ include = ["src/**", "tests/**", "examples/**", "README.md", "LICENSE.md"]
 all-features = true
 
 [features]
+# The exchange of a workload's OIDC token for a server or read token.
+oidc = ["dep:chrono", "dep:serde_json"]
 # The client of a desktop app: install id, consent, opt-out, spool, region setting.
 desktop = ["dep:chrono", "dep:getrandom", "dep:objc2-foundation", "dep:serde_json", "dep:windows-registry"]
 
@@ -25,11 +27,11 @@ desktop = ["dep:chrono", "dep:getrandom", "dep:objc2-foundation", "dep:serde_jso
 # Blocking HTTP/1.1 with rustls. gzip, the one other default feature, is left out: the collector answers with no body.
 ureq = { version = "3.5", default-features = false, features = ["rustls"] }
 
-# The UTC offset at an instant, which std does not give.
+# The UTC offset at an instant and the RFC 3339 dates, which std does not give.
 chrono = { version = "0.4.42", default-features = false, features = ["clock"], optional = true }
 # The random bits of the install id, which std does not give.
 getrandom = { version = "0.4", optional = true }
-# Reads the identity and spool files back.
+# Reads the identity and spool files, and the answer of the token exchange.
 serde_json = { version = "1", optional = true }
 
 # The region setting, without unsafe code.
@@ -45,6 +47,10 @@ serde_json = "1"
 [[test]]
 name = "desktop"
 required-features = ["desktop"]
+
+[[test]]
+name = "oidc"
+required-features = ["oidc"]
 
 [[example]]
 name = "desktop"

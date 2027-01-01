@@ -3,7 +3,9 @@ export type SendResult =
   /** Worth sending again: a network error, a 5xx, or a 429 with its `Retry-After`. */
   | { kind: 'retry'; afterMs: number; reason: string }
   /** A retry cannot fix it: unknown source, malformed payload. */
-  | { kind: 'permanent'; reason: string };
+  | { kind: 'permanent'; reason: string; isUnauthorized?: boolean }
+  /** The token provider has no token the collector accepts: the events wait for the next flush. */
+  | { kind: 'keep'; reason: string };
 
 export const CLIENT_ADDRESS_HEADER = 'X-Analytics-Client-Address';
 
@@ -42,7 +44,9 @@ export async function post(
 
     // 404 means this source is not configured there, 400 that the payload is not accepted.
     if (response.status === 404) return { kind: 'permanent', reason: 'unknown source (404)' };
-    if (response.status < 500) return { kind: 'permanent', reason: `refused with ${response.status}` };
+    if (response.status < 500) {
+      return { kind: 'permanent', reason: `refused with ${response.status}`, isUnauthorized: response.status === 401 };
+    }
 
     return { kind: 'retry', afterMs: 0, reason: `collector answered ${response.status}` };
   } catch (error) {

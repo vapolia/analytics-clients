@@ -83,7 +83,8 @@ oppose, so an opposed installation simply stops calling the RPC.
 | `Stats() Stats` | Accepted / Rejected / Dropped / Sent / Requests counters. |
 
 `Options` mirrors the .NET client, which is this repository's reference: `IngestionUrl`
-(`https://baseUrl/sourceName`, required), `Token`, `IsDebugBuild`, `ExcludedCountries`, `Context` — and
+(`https://baseUrl/sourceName`, required), `Token`, `TokenProvider` (see
+[A server token renewed by itself](#a-server-token-renewed-by-itself)), `IsDebugBuild`, `ExcludedCountries`, `Context` — and
 the rest under `Advanced`:
 
 ```go
@@ -126,8 +127,35 @@ What happens on the server's own side, a season closed or a wake-up sent, carrie
 client.ServerSession().Track("season_closed", nil)
 ```
 
-These events belong to no installation: never put a player's install id in their properties. Without `Options.Token`, the client
-refuses them and counts them in `Rejected`.
+These events belong to no installation: never put a player's install id in their properties. Without `Options.Token` nor
+`Options.TokenProvider`, the client refuses them and counts them in `Rejected`.
+
+### A server token renewed by itself
+
+On Kubernetes, or another platform that gives the process an OIDC token, `OidcTokenProvider` exchanges it for a server token of 24 hours and renews it. The source needs an `issuance.oidc` rule, and the pod a projected `serviceAccountToken` whose audience is the collector's host.
+
+```go
+tokens, err := analytics.NewOidcTokenProvider(analytics.OidcOptions{
+	TokenUrl:      "https://analytics.example.com/tokens/<sourceName>",
+	OidcTokenPath: "/var/run/secrets/analytics/token",
+	Type:          analytics.OidcTokenServer,
+	Os:            "web",
+	Build:         "2.4.1",
+	FallbackToken: "", // a fixed token, used while the exchange gives none
+	Logger:        myLogger,
+})
+if err != nil {
+	return err
+}
+client, err := analytics.New(analytics.Options{
+	IngestionUrl:  "https://analytics.example.com/<sourceName>",
+	TokenProvider: tokens,
+})
+```
+
+`TokenProvider` replaces `Token`. Nothing is requested before the first event is sent. Events are kept, within `QueueCapacity`, while no token is available, and after a `401` that a new token does not fix. `Close` drops those it still cannot send.
+
+To call the read server, use a second provider with `OidcTokenRead`: send `Token(ctx)` as the `Bearer`, and after a `401` call `Invalidate(token)`, then retry once. `Token` returns an error when it has no token: send no request then.
 
 ### Client address
 
@@ -151,6 +179,7 @@ Measurement must never fail a game action, so nothing here surfaces an error to 
   Backoff is capped at 5s because the sender shares the goroutine that drains the queue.
 - **404 / 4xx** — permanent (unknown source, malformed payload); dropped without a retry and logged
   through `Logger`.
+- **No token from `TokenProvider`** — kept for the next flush, within `QueueCapacity`.
 - **Events older than 7 days** — dropped before being sent; the collector refuses them anyway.
 
 Rate limiting is per client address, and a game server is one address for all its players: the

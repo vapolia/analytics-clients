@@ -26,7 +26,7 @@ $analytics->setOptedOut(true);    // refuse
 3. Show the consent banner while `consentAnswer()` is null, and call `setOptedOut` from its buttons.
 4. Declare every event name, property key and context key on the collector's source.
 
-PHP 7.4+ with the `curl` extension. No dependency, no Composer required: `src/Analytics.php` is the whole client.
+PHP 7.4+ with the `curl` extension. No dependency, no Composer required: `src/Analytics.php` is the whole client, and `src/OidcTokenProvider.php` its optional [renewed token](#a-server-token-renewed-by-itself).
 
 ## What is stored in the browser
 
@@ -127,6 +127,7 @@ The names are the ones of the other clients. Durations are in milliseconds.
 |---|---|---|
 | Main | `ingestionUrl` (`https://baseUrl/sourceName`) | required |
 | Main | `token` | none |
+| Main | `tokenProvider` | none. It replaces `token`. See [A server token renewed by itself](#a-server-token-renewed-by-itself). |
 | Main | `isDebugBuild` | `false`. True measures nothing and writes no cookie. |
 | Main | `requiresPriorConsent` | null, from the locale |
 | Main | `excludedCountries` | empty |
@@ -151,13 +152,49 @@ A server speaks for every visitor, so this client has no per-client rate window.
 
 Under a `token`, the client sends the visitor's IP address in `X-Analytics-Client-Address`. The collector checks it against public blocklists, answers `204` and stores nothing when it is listed, and never stores nor logs the header. Behind a reverse proxy, `REMOTE_ADDR` is the proxy: return the visitor's address from `web.clientAddress`, read from the header your proxy overwrites.
 
+## A server token renewed by itself
+
+On Kubernetes, or another platform that gives the process an OIDC token, `OidcTokenProvider` exchanges it for a server token of 24 hours and renews it. The source needs an `issuance.oidc` rule, and the pod a projected `serviceAccountToken` whose audience is the collector's host.
+
+```php
+use Vapolia\Analytics\Analytics;
+use Vapolia\Analytics\OidcTokenProvider;
+
+require_once __DIR__ . '/OidcTokenProvider.php';   // not needed with Composer
+
+$analytics = new Analytics([
+    'ingestionUrl' => 'https://analytics.example.com/<sourceName>',
+    'tokenProvider' => new OidcTokenProvider([
+        'tokenUrl' => 'https://analytics.example.com/tokens/<sourceName>',
+        'oidcTokenPath' => '/var/run/secrets/analytics/token',
+        'type' => 'server',
+        'os' => 'web',
+        'build' => '2.4.1',
+    ]),
+]);
+```
+
+| Option | Default |
+|---|---|
+| `tokenUrl`, `oidcTokenPath`, `type` (`server` or `read`) | required |
+| `os`, `build` | required for `server` |
+| `fallbackToken` | none. A fixed token, used while the exchange gives none. |
+| `cacheDirectory` | `vapolia-analytics-<uid>` in the system's temporary directory, created with the mode 0700 |
+| `logger` | `function (string $level, string $message)`, default `error_log` |
+
+- The PHP processes share the token through a file of `cacheDirectory` with the mode 0600. Choose a directory that the web server does not serve. Without a writable directory, nothing is exchanged and the fallback token is used.
+- Nothing is requested before the first event is sent.
+- The events of a request that gets no token are lost: PHP keeps nothing after the request. Set `fallbackToken` to avoid it.
+
+To call the read server, use a second provider with `'type' => 'read'`: send `getToken()` as the `Bearer`, and after a `401` call `invalidate($token)`, then retry once. `getToken` returns null when it has no token: send no request then.
+
 ## Sending
 
 - Events wait in memory for the rest of the request. At shutdown the client calls `fastcgi_finish_request()` when PHP-FPM provides it, then sends. The visitor does not wait for the collector.
 - One request per install id, country and context, at most 100 events each.
 - **5xx, network error, 429**: retried up to `maxAttempts`, honouring `Retry-After` up to 5 s, then dropped.
-- **404 / 401 / other 4xx**: dropped at once.
-- Nothing is kept on disk: a collector outage loses the events of the requests it spans.
+- **404 / 401 / other 4xx**: dropped at once. With a `tokenProvider`, a 401 is retried once with a new token.
+- No event is kept on disk: a collector outage loses the events of the requests it spans.
 
 ## Build and test
 

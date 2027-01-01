@@ -22,6 +22,7 @@ class Analytics
     public const MAX_VALUE_LENGTH = 64;
 
     private const DAY_MS = 86400000;
+    private const NO_TOKEN = -1;
     // The names before the prefixes. The move to the current names can be removed from 2027-01-01.
     private const LEGACY_COOKIE_NAME = '_vau';
     private const LEGACY_OPT_OUT_COOKIE_NAME = '_vau_off';
@@ -68,6 +69,7 @@ class Analytics
         $this->options = [
             'ingestionUrl' => rtrim((string)($options['ingestionUrl'] ?? ''), '/'),
             'token' => (string)($options['token'] ?? ''),
+            'tokenProvider' => $options['tokenProvider'] ?? null,
             'isDebugBuild' => (bool)($options['isDebugBuild'] ?? false),
             'requiresPriorConsent' => $options['requiresPriorConsent'] ?? null,
             'excludedCountries' => array_map('strtoupper', $options['excludedCountries'] ?? []),
@@ -455,11 +457,16 @@ class Analytics
     private function send(string $body, int $count, ?string $clientAddress): void
     {
         for ($attempt = 1; ; $attempt++) {
-            $this->stats['requests']++;
-            [$status, $retryAfter] = $this->post($body, $clientAddress);
+            [$status, $retryAfter] = $this->authorizedPost($body, $clientAddress);
 
             if ($status >= 200 && $status < 300) {
                 $this->stats['sent'] += $count;
+                return;
+            }
+
+            if ($status === self::NO_TOKEN) {
+                $this->stats['dropped'] += $count;
+                $this->reportLoss(null, 'no token available', false);
                 return;
             }
 
@@ -480,6 +487,44 @@ class Analytics
                 return;
             }
             $this->sleepMs($waitMs);
+        }
+    }
+
+    /**
+     * One POST, or two when the collector refuses the provider's first token. The status is `NO_TOKEN`
+     * when the provider has none.
+     *
+     * @return array{0: int, 1: ?int}
+     */
+    private function authorizedPost(string $body, ?string $clientAddress): array
+    {
+        $provider = $this->options['tokenProvider'];
+        for ($attempt = 1; ; $attempt++) {
+            if ($provider !== null) {
+                try {
+                    $token = $provider->getToken();
+                } catch (\Throwable $e) {
+                    $this->log('warning', 'token provider error: ' . $e->getMessage());
+                    $token = null;
+                }
+                // Without its token a server's request would count as an anonymous client's.
+                if (!is_string($token) || $token === '')
+                    return [self::NO_TOKEN, null];
+                $this->options['token'] = $token; // what `post` sends
+            }
+
+            $this->stats['requests']++;
+            $answer = $this->post($body, $clientAddress);
+            if ($provider === null || $answer[0] !== 401)
+                return $answer;
+
+            try {
+                $provider->invalidate($token);
+            } catch (\Throwable $e) {
+                $this->log('warning', 'token provider error: ' . $e->getMessage());
+            }
+            if ($attempt === 2)
+                return $answer;
         }
     }
 

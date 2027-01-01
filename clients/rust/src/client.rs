@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::clean::{self, MAX_CONTEXT_KEYS, MAX_EVENT_AGE, MAX_PROPS_PER_EVENT};
 use crate::options::{AdvancedOptions, ContextFn, Device, NewClientError, Options};
 use crate::props::Props;
-use crate::transport::{BoxError, CLIENT_ADDRESS_HEADER, HttpTransport, Request, Transport};
+use crate::transport::{BoxError, CLIENT_ADDRESS_HEADER, HttpTransport, Request, TokenProvider, Transport};
 use crate::wire::{BatchKey, Event, encode_batch, encode_scalars};
 
 /// Caps the wait before a retry. It is spent on the thread that empties the queue, so a long wait is paid in dropped events.
@@ -103,6 +103,7 @@ impl Client {
             endpoint,
             source,
             token,
+            token_provider: options.token_provider,
             enabled: !options.is_debug_build,
             excluded: options.excluded_countries.iter().filter_map(|country| clean::country(country)).collect(),
             context: options.context,
@@ -147,7 +148,8 @@ impl Client {
 
     /// Returns a session for what happens on the server's own side. Its events carry no install id and belong to no installation.
     ///
-    /// The collector accepts them under a server token only, so they are refused when [`Options::token`] is not set.
+    /// The collector accepts them under a server token only, so they are refused when neither [`Options::token`] nor
+    /// [`Options::token_provider`] is set.
     pub fn server_session(&self) -> Session {
         Session { client: self.clone(), install_id: None, device: Device::default(), context: None, time_zone: None, client_address: None }
     }
@@ -251,7 +253,7 @@ impl Session {
         };
         shared.submit(draft, || match &self.install_id {
             Some(id) => clean::install_id(id).map(Some).ok_or("unusable install id"),
-            None if shared.token.is_none() => Err("an event without an install id needs a server token"),
+            None if !shared.has_credential() => Err("an event without an install id needs a server token"),
             None => Ok(None),
         });
     }
@@ -290,6 +292,7 @@ pub(crate) struct Shared {
     endpoint: String,
     source: String,
     token: Option<String>,
+    token_provider: Option<Arc<dyn TokenProvider>>,
     enabled: bool,
     excluded: BTreeSet<String>,
     context: Option<ContextFn>,
@@ -389,7 +392,7 @@ impl Shared {
 
         let refusal = {
             let mut state = self.lock();
-            let waiting = if self.keeps_unsent { self.waiting.load(Relaxed) } else { state.queue.len() };
+            let waiting = if self.keeps_unsent || self.token_provider.is_some() { self.waiting.load(Relaxed) } else { state.queue.len() };
             if state.stopping {
                 Some("the client is closed")
             } else if waiting >= self.advanced.queue_capacity {
@@ -419,6 +422,10 @@ impl Shared {
         self.report(None, &format!("refusing {name:?}: {reason}"), true);
     }
 
+    fn has_credential(&self) -> bool {
+        self.token.is_some() || self.token_provider.is_some()
+    }
+
     pub fn is_excluded(&self, country: Option<&str>) -> bool {
         country.is_some_and(|country| self.excluded.contains(country))
     }
@@ -438,10 +445,7 @@ impl Shared {
             install_id: install_id()?,
             country,
             context: encode_scalars(&clean::scalars(draft.context, MAX_CONTEXT_KEYS)),
-            client_address: match self.token {
-                Some(_) => draft.client_address.as_deref().and_then(clean::client_address),
-                None => None,
-            },
+            client_address: draft.client_address.as_deref().filter(|_| self.has_credential()).and_then(clean::client_address),
         };
         let event = Event {
             name,
@@ -581,6 +585,10 @@ impl Worker {
             }
 
             if work.stopping {
+                if self.keeper.is_none() && self.buffered > 0 {
+                    self.buffers.clear();
+                    self.shared.drop_events(std::mem::take(&mut self.buffered), "closed without a token", None);
+                }
                 // Before the callers of `close` are released: a client started next finds the spool free.
                 self.keeper = None;
                 return;
@@ -688,6 +696,8 @@ impl Worker {
     }
 }
 
+const UNAUTHORIZED: &str = "token missing, expired or revoked (401)";
+
 struct Failure {
     reason: String,
     error: Option<BoxError>,
@@ -704,6 +714,10 @@ enum Retry {
     Never,
     /// After the server's `Retry-After`, when it sent one.
     After(Option<Duration>),
+    /// Once, with another token of the provider. It never leaves `post`.
+    WithAnotherToken,
+    /// At the next flush: the token provider has no token the collector accepts.
+    NextFlush,
 }
 
 impl Shared {
@@ -721,29 +735,22 @@ impl Shared {
 
         let count = events.len();
         let body = encode_batch(key, &events);
-        let mut headers = vec![("Content-Type", "application/json".to_owned())];
-        if let Some(token) = &self.token {
-            headers.push(("Authorization", format!("Bearer {token}")));
-            if let Some(address) = key.client_address {
-                headers.push((CLIENT_ADDRESS_HEADER, address.to_string()));
-            }
-        }
-        let request = Request { url: &self.endpoint, headers: &headers, body: body.as_bytes() };
 
         let mut attempt = 1;
         let mut is_last = false;
         loop {
-            let Err(failure) = self.post(&request) else {
+            let Err(failure) = self.post(key, body.as_bytes()) else {
                 self.sent.fetch_add(count as u64, Relaxed);
                 self.waiting.fetch_sub(count, Relaxed);
                 return None;
             };
 
             let delay = match failure.retry {
-                Retry::Never => {
+                Retry::Never | Retry::WithAnotherToken => {
                     self.drop_events(count, &failure.after(attempt), failure.error);
                     return None;
                 }
+                Retry::NextFlush => return self.keep(events, &failure, attempt),
                 Retry::After(_) if is_last || attempt >= self.advanced.max_attempts => {
                     if self.keeps_unsent {
                         return self.keep(events, &failure, attempt);
@@ -769,16 +776,47 @@ impl Shared {
         Some(events)
     }
 
-    fn post(&self, request: &Request<'_>) -> Result<(), Failure> {
+    /// Issues one request, or two when the collector refuses the provider's first token.
+    fn post(&self, key: &BatchKey, body: &[u8]) -> Result<(), Failure> {
+        let Some(provider) = &self.token_provider else {
+            return self.post_with(self.token.as_deref(), key, body);
+        };
+
+        let wait = |reason: &str| Failure { reason: reason.to_owned(), error: None, retry: Retry::NextFlush };
+        for _ in 0..2 {
+            // Without its token a server's request would count as an anonymous client's.
+            let token = catch_unwind(AssertUnwindSafe(|| provider.token())).map_err(|_| wait("the token provider panicked"))?;
+            let token = token.filter(|token| !token.is_empty()).ok_or_else(|| wait("no token available"))?;
+            match self.post_with(Some(&token), key, body) {
+                Err(Failure { retry: Retry::WithAnotherToken, .. }) => {
+                    let _ = catch_unwind(AssertUnwindSafe(|| provider.invalidate(&token)));
+                }
+                answer => return answer,
+            }
+        }
+        Err(wait(UNAUTHORIZED))
+    }
+
+    fn post_with(&self, token: Option<&str>, key: &BatchKey, body: &[u8]) -> Result<(), Failure> {
         self.requests.fetch_add(1, Relaxed);
 
+        let mut headers = vec![("Content-Type", "application/json".to_owned())];
+        if let Some(token) = token {
+            headers.push(("Authorization", format!("Bearer {token}")));
+            if let Some(address) = key.client_address {
+                headers.push((CLIENT_ADDRESS_HEADER, address.to_string()));
+            }
+        }
+        let request = Request { url: &self.endpoint, headers: &headers, body };
+
         let answer =
-            catch_unwind(AssertUnwindSafe(|| self.transport.send(request))).unwrap_or_else(|_| Err("the transport panicked".into()));
+            catch_unwind(AssertUnwindSafe(|| self.transport.send(&request))).unwrap_or_else(|_| Err("the transport panicked".into()));
         let response = answer.map_err(|error| Failure { reason: "no answer".to_owned(), error: Some(error), retry: Retry::After(None) })?;
 
         let (reason, retry) = match response.status {
             200..=299 => return Ok(()),
-            401 => ("token missing, expired or revoked (401)".to_owned(), Retry::Never),
+            401 if self.token_provider.is_some() => (UNAUTHORIZED.to_owned(), Retry::WithAnotherToken),
+            401 => (UNAUTHORIZED.to_owned(), Retry::Never),
             404 => (format!("unknown source {:?} (404)", self.source), Retry::Never),
             429 => {
                 let seconds = response.retry_after.and_then(|value| value.trim().parse().ok());

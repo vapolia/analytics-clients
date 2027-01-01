@@ -40,7 +40,7 @@ type Event struct {
 const maxRetryDelay = 5 * time.Second
 
 // send posts one group and accounts for what happened. It returns the events to try again later,
-// always none without KeepUnsent.
+// always none without KeepUnsent or a TokenProvider.
 func (s *Sender) send(key Key, events []Event) []Event {
 	events = s.fresh(events)
 	if len(events) == 0 {
@@ -69,6 +69,12 @@ func (s *Sender) send(key Key, events []Event) []Event {
 		if err == nil {
 			s.markSent(len(events))
 			return nil
+		}
+
+		var noToken noTokenError
+		if errors.As(err, &noToken) {
+			s.warnf(err, "keeping %d events", len(events))
+			return events
 		}
 
 		var perm permanentError
@@ -104,8 +110,41 @@ func (s *Sender) send(key Key, events []Event) []Event {
 // token only, so it is not sent without one.
 const ClientAddressHeader = "X-Analytics-Client-Address"
 
-// post issues one request. The returned duration is the server's Retry-After, when it sent one.
+// tokenTimeout bounds the wait for a TokenProvider, which runs on the goroutine that drains the queue.
+const tokenTimeout = 30 * time.Second
+
+// post issues one request, or two when the collector refuses the provider's first token. The returned
+// duration is the server's Retry-After, when it sent one.
 func (s *Sender) post(body []byte, clientAddress string) (time.Duration, error) {
+	provider := s.cfg.TokenProvider
+	if provider == nil {
+		return s.postWith(s.cfg.Token, body, clientAddress)
+	}
+
+	ctx, cancel := context.WithTimeout(s.requestCtx, tokenTimeout)
+	defer cancel()
+	for attempt := 1; ; attempt++ {
+		// Without its token a server's request would count as an anonymous client's.
+		token, err := provider.Token(ctx)
+		if err == nil && token == "" {
+			err = errors.New("no token available")
+		}
+		if err != nil {
+			return 0, noTokenError{err}
+		}
+
+		wait, err := s.postWith(token, body, clientAddress)
+		if !errors.Is(err, errUnauthorized) {
+			return wait, err
+		}
+		provider.Invalidate(token)
+		if attempt == 2 {
+			return 0, noTokenError{err}
+		}
+	}
+}
+
+func (s *Sender) postWith(token string, body []byte, clientAddress string) (time.Duration, error) {
 	s.requests.Add(1)
 
 	ctx := s.requestCtx
@@ -121,8 +160,8 @@ func (s *Sender) post(body []byte, clientAddress string) (time.Duration, error) 
 	}
 	req.Header.Set("Content-Type", "application/json")
 	// Only ever a rate-limit ceiling; the collector accepts the batch either way.
-	if s.cfg.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+s.cfg.Token)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 		if clientAddress != "" {
 			req.Header.Set(ClientAddressHeader, clientAddress)
 		}
@@ -148,6 +187,8 @@ func (s *Sender) post(body []byte, clientAddress string) (time.Duration, error) 
 	// 404 means this source is not configured there, 400 that the payload is not what it accepts.
 	case resp.StatusCode == http.StatusNotFound:
 		return 0, permanentError{fmt.Errorf("unknown source %q (404)", s.source)}
+	case resp.StatusCode == http.StatusUnauthorized:
+		return 0, permanentError{errUnauthorized}
 	case resp.StatusCode >= 400 && resp.StatusCode < 500:
 		return 0, permanentError{fmt.Errorf("refused with %d", resp.StatusCode)}
 
@@ -198,6 +239,14 @@ func retryAfter(resp *http.Response) time.Duration {
 	}
 	return time.Duration(seconds) * time.Second
 }
+
+var errUnauthorized = errors.New("refused with 401")
+
+// noTokenError marks a request the TokenProvider has no accepted token for.
+type noTokenError struct{ err error }
+
+func (e noTokenError) Error() string { return e.err.Error() }
+func (e noTokenError) Unwrap() error { return e.err }
 
 // permanentError marks a failure that a retry cannot fix.
 type permanentError struct{ err error }

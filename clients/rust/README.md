@@ -105,8 +105,43 @@ under its server token:
 client.server_session().track("season_closed", Props::new());
 ```
 
-They belong to no installation: never put a player's install id in their properties. Without `Options::token`, the client refuses them and
-counts them in `rejected`.
+They belong to no installation: never put a player's install id in their properties. Without `Options::token` nor
+`Options::token_provider`, the client refuses them and counts them in `rejected`.
+
+### A server token renewed by itself
+
+On Kubernetes, or another platform that gives the process an OIDC token, `OidcTokenProvider` exchanges it for a server token of 24 hours and renews it. The source needs an `issuance.oidc` rule, and the pod a projected `serviceAccountToken` whose audience is the collector's host.
+
+It needs the `oidc` feature:
+
+```toml
+vapolia-analytics = { version = "1.0", features = ["oidc"] }
+```
+
+```rust
+use std::sync::Arc;
+use vapolia_analytics::{Client, OidcOptions, OidcTokenProvider, OidcTokenType, Options};
+
+let tokens = OidcTokenProvider::new(OidcOptions {
+    fallback_token: None, // a fixed token, used while the exchange gives none
+    ..OidcOptions::new(
+        "https://analytics.example.com/tokens/<sourceName>",
+        "/var/run/secrets/analytics/token",
+        OidcTokenType::Server { os: "web".to_owned(), build: "2.4.1".to_owned() },
+    )
+})?;
+let client = Client::new(Options {
+    token_provider: Some(Arc::new(tokens)),
+    ..Options::new("https://analytics.example.com/<sourceName>")
+})?;
+```
+
+`token_provider` replaces `token`. Nothing is requested before the first event is sent. Events are kept, within `queue_capacity`, while no
+token is available, and after a `401` that a new token does not fix. `close` drops those it still cannot send.
+
+To call the read server, use a second provider with `OidcTokenType::Read`: send `token()` as the `Bearer`, and after a `401` call
+`invalidate(&token)`, then retry once. `token` returns `None` when it has no token: send no request then. It blocks for the time of an
+exchange: in async code, call it through `spawn_blocking` or its equivalent.
 
 ### Client address
 
@@ -278,6 +313,7 @@ With `is_debug_build`, `start` returns a client that measures nothing: it is opt
 |---|---|
 | `ingestion_url` (`https://baseUrl/sourceName`) | required |
 | `token` | none. `Debug` never shows it. |
+| `token_provider` | none. It replaces `token`. |
 | `is_debug_build` | `false` |
 | `excluded_countries` | empty |
 | `context` | none |
@@ -315,6 +351,7 @@ Measurement must never fail an action of the app, so nothing here surfaces an er
 - **5xx, network error, 429**: retried up to `max_attempts`, honouring `Retry-After` up to 5 s. A server then drops the events. A desktop app
   keeps them for the next flush and for the next start.
 - **401, 404 and other 4xx**: dropped without a retry, and reported as permanent.
+- **No token from `token_provider`**: kept for the next flush, within `queue_capacity`.
 - **Events older than 7 days**: dropped before being sent. The collector refuses them anyway.
 - **A panic in your callbacks or your transport**: contained. The client goes on.
 - **An identity file that cannot be read**: it may hold a refusal, so nothing is measured until the person answers again.

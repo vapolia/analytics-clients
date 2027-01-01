@@ -36,6 +36,10 @@ type Options struct {
 	// from the token itself, not from how it arrived, so one field covers both roles.
 	Token string
 
+	// TokenProvider gives the server token instead of Token, and renews it. While it gives none,
+	// events are kept within QueueCapacity. Optional.
+	TokenProvider TokenProvider
+
 	// IsDebugBuild set to true measures nothing at all: New returns a client that accepts and drops
 	// everything. Set it from the build configuration.
 	IsDebugBuild bool
@@ -121,6 +125,7 @@ func New(opts Options) (*Client, error) {
 	s, err := sender.New(sender.Config{
 		IngestionURL:       opts.IngestionUrl,
 		Token:              opts.Token,
+		TokenProvider:      opts.TokenProvider,
 		FlushInterval:      adv.FlushInterval,
 		MaxEventsPerWindow: adv.MaxEventsPerWindow,
 		RateWindow:         adv.RateWindow,
@@ -171,7 +176,7 @@ func (c *Client) track(installID string, isServerEvent bool, device Device, cont
 		return
 	}
 
-	if isServerEvent && c.opts.Token == "" {
+	if isServerEvent && c.opts.Token == "" && c.opts.TokenProvider == nil {
 		c.sender.Reject()
 		c.sender.Report(nil, fmt.Sprintf("refusing %q: a server event needs a token", name), true)
 		return
@@ -242,7 +247,8 @@ func (c *Client) For(installID string, device Device) Session {
 // ServerSession returns a Session for what happens on the server's own side. Its events carry no
 // install id and belong to no installation.
 //
-// The collector accepts them under a server token only, so they are refused when Options.Token is empty.
+// The collector accepts them under a server token only, so they are refused when neither
+// Options.Token nor Options.TokenProvider is set.
 func (c *Client) ServerSession() Session {
 	return Session{client: c, isServer: true}
 }

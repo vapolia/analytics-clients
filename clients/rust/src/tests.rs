@@ -794,3 +794,88 @@ fn client_and_session_cross_threads() {
     check::<Client>();
     check::<Session>();
 }
+
+/// Returns its tokens in order, then none.
+#[derive(Default)]
+struct Tokens {
+    values: Mutex<VecDeque<&'static str>>,
+    invalidated: Mutex<Vec<String>>,
+}
+
+impl TokenProvider for Tokens {
+    fn token(&self) -> Option<String> {
+        self.values.lock().unwrap().pop_front().map(str::to_owned)
+    }
+    fn invalidate(&self, token: &str) {
+        self.invalidated.lock().unwrap().push(token.to_owned());
+    }
+}
+
+fn with_tokens(collector: &Arc<Collector>, values: &[&'static str]) -> (Arc<Tokens>, Options) {
+    let tokens = Arc::new(Tokens { values: Mutex::new(values.iter().copied().collect()), ..Default::default() });
+    (tokens.clone(), Options { token_provider: Some(tokens), ..options(collector) })
+}
+
+#[test]
+fn a_401_is_retried_once_with_another_token() {
+    let collector = Arc::new(Collector::default());
+    collector.answer([Ok(status(401))]);
+    let (tokens, options) = with_tokens(&collector, &["a", "b"]);
+    let client = Client::new(options).unwrap();
+    client.server_session().with_client_address("203.0.113.7").track("season_closed", Props::new());
+    client.flush(LIMIT).unwrap();
+
+    let received = collector.received.lock().unwrap();
+    let sent: Vec<_> = received.iter().map(|r| (r.header("Authorization"), r.header(CLIENT_ADDRESS_HEADER))).collect();
+    assert_eq!(sent, [(Some("Bearer a"), Some("203.0.113.7")), (Some("Bearer b"), Some("203.0.113.7"))]);
+    assert_eq!(*tokens.invalidated.lock().unwrap(), ["a"]);
+    assert_eq!(client.stats(), Stats { accepted: 1, sent: 1, requests: 2, ..Default::default() });
+}
+
+#[test]
+fn events_are_kept_after_a_second_401() {
+    let collector = Arc::new(Collector::default());
+    collector.answer([Ok(status(401)), Ok(status(401))]);
+    let client = Client::new(with_tokens(&collector, &["a", "b", "c"]).1).unwrap();
+    client.track(INSTALL_ID, Device::default(), "x", Props::new());
+    client.flush(LIMIT).unwrap();
+    assert_eq!(client.stats(), Stats { accepted: 1, requests: 2, ..Default::default() });
+
+    client.track(INSTALL_ID, Device::default(), "y", Props::new());
+    client.flush(LIMIT).unwrap();
+    assert_eq!(collector.received.lock().unwrap()[2].events().len(), 2);
+    assert_eq!(client.stats(), Stats { accepted: 2, sent: 2, requests: 3, ..Default::default() });
+}
+
+#[test]
+fn events_without_a_token_are_kept_within_the_capacity() {
+    let collector = Arc::new(Collector::default());
+    let (tokens, mut options) = with_tokens(&collector, &[]);
+    options.advanced.batch_size = 2;
+    options.advanced.queue_capacity = 5;
+    let client = Client::new(options).unwrap();
+    for _ in 0..3 {
+        client.track(INSTALL_ID, Device::default(), "x", Props::new());
+    }
+    client.flush(LIMIT).unwrap();
+    for _ in 0..4 {
+        client.track(INSTALL_ID, Device::default(), "x", Props::new());
+    }
+    client.flush(LIMIT).unwrap();
+    assert_eq!(client.stats(), Stats { accepted: 5, dropped: 2, ..Default::default() });
+
+    tokens.values.lock().unwrap().extend(["a", "a", "a"]);
+    client.flush(LIMIT).unwrap();
+    assert_eq!(client.stats(), Stats { accepted: 5, dropped: 2, sent: 5, requests: 3, ..Default::default() });
+    assert!(collector.received.lock().unwrap().iter().all(|request| request.events().len() <= 2));
+}
+
+#[test]
+fn closing_without_a_token_counts_the_loss() {
+    let collector = Arc::new(Collector::default());
+    let client = Client::new(with_tokens(&collector, &[]).1).unwrap();
+    client.track(INSTALL_ID, Device::default(), "x", Props::new());
+    client.flush(LIMIT).unwrap();
+    client.close(LIMIT).unwrap();
+    assert_eq!(client.stats(), Stats { accepted: 1, dropped: 1, ..Default::default() });
+}

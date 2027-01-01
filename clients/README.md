@@ -36,7 +36,7 @@ What integrating a client commits you to, country by country, and the welcome po
 8. **A client emits no event of its own.** The app names and places `first_open` and `app_open`. Each client exposes a first-run flag and the lifecycle events it already watches to flush.
 9. **An opted-out client sends nothing and creates no id.** The refusal is stored on the device. Under a regime that requires consent before anything is stored, `requiresPriorConsent` gives the answer while the person has not chosen: nothing is written until they answer, and an acceptance applies without a restart. Left null, `requiresPriorConsent` is computed from the device locale and the list in [OBLIGATIONS.md](OBLIGATIONS.md).
 10. **Excluded countries are refused on the client too.** The deployment lists them in `excludedCountries`, globally or per source. The app passes the list that applies to it, and the client sends nothing from those countries. The collector enforces the same list. No client hardcodes a country. [OBLIGATIONS.md](OBLIGATIONS.md) lists which countries and why.
-11. **Every credential is sent as `Authorization: Bearer <token>`.** A server key and a build token use the same header, and the collector tells them apart from the token's claims. A missing, expired or revoked build token gets a `401`, and that build is no longer measured. A client without a credential is untrusted and rate-limited by address.
+11. **Every credential is sent as `Authorization: Bearer <token>`.** A server key and a build token use the same header, and the collector tells them apart from the token's claims. A missing, expired or revoked build token gets a `401`, and that build is no longer measured. A client without a credential is untrusted and rate-limited by address. A server may use a token provider instead of a fixed token: see [A server token renewed by itself](#a-server-token-renewed-by-itself).
 
 ## Payload
 
@@ -77,6 +77,8 @@ Losses are counted: each client exposes counters and an `onError` callback.
 | Own rate window saturated | Drops events until the window ends. `maxEventsPerWindow` (30) counts events in a fixed `rateWindow` (60 s). Zero disables it, and zero is the server default. An event held until the consent answer counts when it is tracked, not when it is sent. |
 | `429`, `5xx`, network error | Retries with backoff up to `maxAttempts`. After that, a server client drops the events, and a mobile, desktop or JS client keeps them for the next flush. |
 | `404` and other `4xx` | Drops the batch at once. |
+| `401` under a token provider | Retries once with another token, then keeps the events for the next flush. PHP drops them. |
+| No token from the provider | Keeps the events within the queue capacity. PHP drops them. |
 
 The mobile, desktop and JS clients write unsent events to disk, so a restart resumes them. The JS, Flutter and Rust desktop clients write them a few hundred milliseconds after each event, the Go desktop client after each event, the other mobile clients when the app goes to the background.
 
@@ -88,6 +90,33 @@ Before sending, every client applies the collector's ceilings:
 
 The collector applies the same ceilings on arrival.
 
+## A server token renewed by itself
+
+On Kubernetes, or another platform that gives the process an OIDC token, a server needs no stored token. `OidcTokenProvider` sends the platform's token to
+`POST https://baseUrl/tokens/sourceName` and receives a `server` or `read` token of 24 hours.
+
+1. The operator of the collector adds one `issuance.oidc` rule per workload and type. Give them the issuer, its public keys and the workload's `sub`,
+   `system:serviceaccount:<namespace>:<serviceAccount>` on Kubernetes.
+2. Mount a projected `serviceAccountToken` whose audience is the collector's host.
+3. Pass an `OidcTokenProvider` as the client's token provider.
+
+Every client behaves the same:
+
+- Nothing is requested before the first use. One exchange runs at a time, and two exchanges start at least a minute apart.
+- The token is renewed at half its life, while the current one is still used.
+- A fixed fallback token, when set, is used while the exchange gives none.
+- A failed exchange is logged, never with a token.
+
+| Client | Section |
+|---|---|
+| .NET | [README](dotnet/README.md#a-server-token-renewed-by-itself), package `Vapolia.Analytics.Client.AspNetCore` 1.1.0-beta.12 and later |
+| Node | [README](node/README.md#a-server-token-renewed-by-itself) |
+| Go | [README](go/README.md#a-server-token-renewed-by-itself), server client only |
+| Rust | [README](rust/README.md#a-server-token-renewed-by-itself), `oidc` feature |
+| PHP | [README](php/README.md#a-server-token-renewed-by-itself). The processes share the token through a file |
+
+An app never uses it: it carries the build token of its own build.
+
 ## Options
 
 Every client uses these names. Each language keeps its own type for durations: `TimeSpan` in .NET, `TimeInterval` in Swift, a `…Ms` suffix in Kotlin and JS, `Duration` in Dart and Rust, `time.Duration` in Go.
@@ -96,6 +125,7 @@ Every client uses these names. Each language keeps its own type for durations: `
 |---|---|---|
 | Main | `ingestionUrl` (`https://baseUrl/sourceName`) | |
 | Main | `token` | |
+| Main | `tokenProvider`, server clients only | |
 | Main | `isDebugBuild` | `false` |
 | Main | `requiresPriorConsent` | from the locale |
 | Main | `excludedCountries` | empty |
@@ -121,7 +151,7 @@ Every client uses these names. Each language keeps its own type for durations: `
 | Status | Meaning for a client |
 |---|---|
 | `204` | Accepted, or silently dropped. A body the collector could not read at all (malformed, over the size ceiling, or with a duplicate key) also gets a `204`. |
-| `401` | The build token is missing, expired or revoked. |
+| `401` | The token is missing, expired or revoked. |
 | `404` | Unknown source. Fix the configuration. Retrying does not help. |
 | `429` | Rate limited per client address. Honour `Retry-After`. Without it, wait 60 s. |
 | `5xx` | Retry a few times with backoff. |

@@ -15,6 +15,14 @@ export interface Logger {
   error(message: string): void;
 }
 
+/** Gives the token of each request. `OidcTokenProvider` implements it. */
+export interface TokenProvider {
+  /** The token to send now, or undefined when none is available. */
+  getToken(): Promise<string | undefined>;
+  /** Called with a token the server answered 401 to. */
+  invalidate(token: string): void;
+}
+
 export interface AnalyticsStats {
   /** Queued by `track`. */
   accepted: number;
@@ -37,6 +45,12 @@ export interface AnalyticsOptions {
    * token instead of per address, and read `X-Analytics-Client-Address`.
    */
   token?: string;
+
+  /**
+   * Gives the server token instead of `token`, and renews it. While it gives none, events are kept
+   * within `queueCapacity`.
+   */
+  tokenProvider?: TokenProvider;
 
   /** True measures nothing at all. Set it from the build configuration. */
   isDebugBuild?: boolean;
@@ -78,6 +92,7 @@ export interface ResolvedOptions {
   url: string;
   source: string;
   token: string | undefined;
+  tokenProvider: TokenProvider | undefined;
   excludedCountries: string[];
   context: (() => Props | undefined) | undefined;
   flushIntervalMs: number;

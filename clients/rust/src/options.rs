@@ -9,7 +9,7 @@ use crate::clean::MAX_EVENTS_PER_BATCH;
 #[cfg(feature = "desktop")]
 use crate::desktop::{AppOptions, SeedFn};
 use crate::props::Props;
-use crate::transport::Transport;
+use crate::transport::{TokenProvider, Transport};
 
 /// Returns the batch context, asked for again on every event.
 pub type ContextFn = Arc<dyn Fn() -> Props + Send + Sync>;
@@ -70,6 +70,10 @@ pub struct Options {
     /// The credential sent as `Authorization: Bearer`: a server token, or a build token. The collector tells them apart from the token
     /// itself. `Debug` never shows it.
     pub token: Option<String>,
+
+    /// Gives the server token instead of [`token`](Self::token), and renews it. While it gives none, events are kept within
+    /// [`queue_capacity`](AdvancedOptions::queue_capacity).
+    pub token_provider: Option<Arc<dyn TokenProvider>>,
 
     /// `true` measures nothing at all: the client accepts and drops everything. Set it from `cfg!(debug_assertions)`.
     pub is_debug_build: bool,

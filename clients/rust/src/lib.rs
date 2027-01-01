@@ -22,6 +22,10 @@
 //! # }
 //! ```
 //!
+//! # Renewed server token
+//!
+//! The `oidc` feature adds `OidcTokenProvider`, for a server whose platform gives it an OIDC token, such as a Kubernetes pod.
+//!
 //! # Desktop apps
 //!
 //! The `desktop` feature adds `DesktopAnalytics`, for an app that runs on the person's own machine. It holds the install id, the
@@ -32,6 +36,8 @@ mod clean;
 mod client;
 #[cfg(feature = "desktop")]
 mod desktop;
+#[cfg(feature = "oidc")]
+mod oidc;
 mod options;
 mod props;
 mod transport;
@@ -47,6 +53,8 @@ pub use desktop::{
     AppOptions, DesktopAnalytics, InstallSeed, PRIOR_CONSENT_COUNTRIES, SeedFn, Storage, TimeZoneFn, install_age_bucket,
     locale_requires_prior_consent,
 };
+#[cfg(feature = "oidc")]
+pub use oidc::{OidcOptions, OidcOptionsError, OidcTokenProvider, OidcTokenType};
 pub use options::{AdvancedOptions, ContextFn, Device, ErrorHandler, Logger, NewClientError, NowFn, Options};
 pub use props::{Props, Value};
-pub use transport::{BoxError, CLIENT_ADDRESS_HEADER, Request, Response, Transport};
+pub use transport::{BoxError, CLIENT_ADDRESS_HEADER, Request, Response, TokenProvider, Transport};

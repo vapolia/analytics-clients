@@ -62,7 +62,7 @@ npm i @vapolia/analytics-node
 
 `first_open` and `app_open` belong to the app. This client has no lifecycle and no stored identity for an app: it sends what the app tells it. An opposed installation stops calling the server.
 
-Options: `ingestionUrl` (required), `token`, `isDebugBuild`, `excludedCountries`, `context` (a process-wide batch context, used when the call carries none), and `advanced`:
+Options: `ingestionUrl` (required), `token`, `tokenProvider` (see [A server token renewed by itself](#a-server-token-renewed-by-itself)), `isDebugBuild`, `excludedCountries`, `context` (a process-wide batch context, used when the call carries none), and `advanced`:
 
 | `advanced` | Default | |
 |---|---|---|
@@ -175,7 +175,32 @@ What happens on the server's own side, a season closed or a wake-up sent, carrie
 client.serverSession().track('season_closed');
 ```
 
-These events belong to no installation: never put a player's install id in their properties. Without `token`, the client refuses them and counts them in `rejected`.
+These events belong to no installation: never put a player's install id in their properties. Without `token` nor `tokenProvider`, the client refuses them and counts them in `rejected`.
+
+## A server token renewed by itself
+
+On Kubernetes, or another platform that gives the process an OIDC token, `OidcTokenProvider` exchanges it for a server token of 24 hours and renews it. The source needs an `issuance.oidc` rule, and the pod a projected `serviceAccountToken` whose audience is the collector's host.
+
+```ts
+import { Client, OidcTokenProvider } from '@vapolia/analytics-node';
+
+const client = new Client({
+  ingestionUrl: 'https://analytics.example.com/<sourceName>',
+  tokenProvider: new OidcTokenProvider({
+    tokenUrl: 'https://analytics.example.com/tokens/<sourceName>',
+    oidcTokenPath: '/var/run/secrets/analytics/token',
+    type: 'server',
+    os: 'web',
+    build: '2.4.1',
+    fallbackToken: undefined, // a fixed token, used while the exchange gives none
+    logger: console,
+  }),
+});
+```
+
+`tokenProvider` replaces `token`. Nothing is requested before the first event is sent. Events are kept, within `queueCapacity`, while no token is available, and after a `401` that a new token does not fix. `close()` drops those it still cannot send.
+
+To call the read server, use a second provider with `type: 'read'`: send `await getToken()` as the `Bearer`, and after a `401` call `invalidate(token)`, then retry once. `getToken` returns undefined when it has no token: send no request then.
 
 ## Client address
 
@@ -194,6 +219,7 @@ Measurement never fails a request, so nothing here surfaces an error to the call
 - **Full queue**: the newest event is dropped. Counted in `stats().dropped`.
 - **5xx, network error, 429**: retried up to `maxAttempts`, honouring `Retry-After`, then dropped. Backoff is capped at 5 s.
 - **404 / 4xx**: permanent (unknown source, malformed payload), dropped without a retry and logged.
+- **No token from `tokenProvider`**: kept for the next flush, within `queueCapacity`.
 - **Events older than 7 days**: dropped before being sent.
 
 With a server token, the collector throttles per token instead of per address.

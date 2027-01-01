@@ -43,6 +43,16 @@ pub trait Transport: Send + Sync {
     fn send(&self, request: &Request<'_>) -> Result<Response, BoxError>;
 }
 
+/// Gives the token of each request, through [`Options::token_provider`](crate::Options::token_provider).
+///
+/// It runs on the client's own thread and may block, for a bounded time: nothing else is sent meanwhile.
+pub trait TokenProvider: Send + Sync {
+    /// Returns the token to send now, or `None` when none is available.
+    fn token(&self) -> Option<String>;
+    /// Forgets a token the server answered 401 to.
+    fn invalidate(&self, token: &str);
+}
+
 /// The default transport.
 pub(crate) struct HttpTransport {
     agent: ureq::Agent,
