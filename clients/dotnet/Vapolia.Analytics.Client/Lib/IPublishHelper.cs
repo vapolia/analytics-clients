@@ -11,7 +11,7 @@ interface IPublishHelper
     Task<SendResult> PostAsync(string body, string? clientAddress, CancellationToken cancellationToken);
 }
 
-readonly record struct SendResult(SendOutcome Outcome, TimeSpan RetryAfter, string Reason, Exception? Exception = null)
+readonly record struct SendResult(SendOutcome Outcome, TimeSpan RetryAfter, string Reason, Exception? Exception = null, bool IsUnauthorized = false)
 {
     public static readonly SendResult Ok = new(SendOutcome.Ok, TimeSpan.Zero, "");
     public static SendResult Retry(TimeSpan after, string reason, Exception? exception = null)

@@ -378,6 +378,33 @@ Under a server token, the web client sends the visitor's IP address in `X-Analyt
 `HttpContext.Connection.RemoteIpAddress`. The collector checks it against public blocklists, answers `204` and stores
 nothing when it is listed, and never stores nor logs the header. The address is never written to the spool.
 
+#### A server token renewed by itself
+
+On Kubernetes, or another platform that gives the process an OIDC token, `OidcTokenProvider` exchanges it for a server token of 24 hours and
+renews it. The source needs an `issuance.oidc` rule, and the pod a projected `serviceAccountToken` whose audience is the collector's host.
+
+```csharp
+builder.Services.AddAnalytics(o =>
+{
+    o.IngestionUrl = new Uri("https://analytics.example.com/<sourceName>");
+    o.TokenProvider = new OidcTokenProvider(new HttpClient(), new OidcTokenProviderOptions
+    {
+        TokenUrl = new Uri("https://analytics.example.com/tokens/<sourceName>"),
+        OidcTokenPath = "/var/run/secrets/analytics/token",
+        Type = OidcTokenType.Server,
+        Os = "web",
+        Build = "2.4.1",
+        FallbackToken = null, // a fixed token, used while the exchange gives none
+    });
+});
+```
+
+`TokenProvider` replaces `Token`. Nothing is requested before the first event is sent. Events are kept, within `QueueCapacity`, while no token is
+available, and after a `401` that a new token does not fix.
+
+To call the read server, use a second provider with `OidcTokenType.Read` and your own `HttpClient`: send `GetTokenAsync()` as the `Bearer`, and after a
+`401` call `Invalidate(token)`, then retry once. `GetTokenAsync` returns null when it has no token: send no request then.
+
 #### Behind a reverse proxy
 
 `RemoteIpAddress` is then the proxy's address. The collector drops every event of a proxy at a hosting provider, which is on its

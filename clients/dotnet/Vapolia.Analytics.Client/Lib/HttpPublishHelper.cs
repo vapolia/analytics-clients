@@ -4,9 +4,41 @@ using System.Text;
 namespace Vapolia.Analytics.Client;
 
 /// <summary>One request to POST {endpoint}/{source}.</summary>
-sealed class HttpPublishHelper(HttpClient httpClient, Uri url, string? token = null) : IPublishHelper
+sealed class HttpPublishHelper(HttpClient httpClient, Uri url, string? token = null, IAnalyticsTokenProvider? tokenProvider = null) : IPublishHelper
 {
     public async Task<SendResult> PostAsync(string body, string? clientAddress, CancellationToken cancellationToken)
+    {
+        if (tokenProvider is null)
+            return await PostAsync(body, clientAddress, token, cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            for (var attempt = 1; ; attempt++)
+            {
+                // Without its token a server's request would count as an anonymous client's.
+                if (await tokenProvider.GetTokenAsync(cancellationToken).ConfigureAwait(false) is not { Length: > 0 } provided)
+                    return SendResult.Retry(TimeSpan.Zero, "no token available");
+
+                var result = await PostAsync(body, clientAddress, provided, cancellationToken).ConfigureAwait(false);
+                if (!result.IsUnauthorized)
+                    return result;
+
+                tokenProvider.Invalidate(provided);
+                if (attempt == 2)
+                    return SendResult.Retry(TimeSpan.Zero, result.Reason);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception e)
+        {
+            return SendResult.Retry(TimeSpan.Zero, $"token provider error: {e.Message}", e);
+        }
+    }
+
+    async Task<SendResult> PostAsync(string body, string? clientAddress, string? token, CancellationToken cancellationToken)
     {
         try
         {
@@ -38,7 +70,7 @@ sealed class HttpPublishHelper(HttpClient httpClient, Uri url, string? token = n
                 return SendResult.Permanent("unknown source (404)");
 
             if ((int)response.StatusCode < 500)
-                return SendResult.Permanent($"refused with {(int)response.StatusCode}");
+                return SendResult.Permanent($"refused with {(int)response.StatusCode}") with { IsUnauthorized = response.StatusCode == HttpStatusCode.Unauthorized };
 
             return SendResult.Retry(TimeSpan.Zero, $"collector answered {(int)response.StatusCode}");
         }

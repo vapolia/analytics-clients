@@ -85,7 +85,7 @@ public static class MobileAnalytics
 
             var started = new Sender(
                 options,
-                new HttpPublishHelper(httpClient, options.IngestionUrl, options.Token),
+                new HttpPublishHelper(httpClient, options.IngestionUrl, options.Token, options.TokenProvider),
                 spool,
                 logger ?? NullLogger.Instance);
 

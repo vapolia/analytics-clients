@@ -14,6 +14,12 @@ public sealed class AnalyticsOptions
     /// from the token itself, not from how it arrived, so one property covers both roles.
     /// </summary>
     public string? Token { get; set; }
+
+    /// <summary>
+    /// Provides the token of each request instead of <see cref="Token"/>, for a token that changes while the process runs. Events are kept
+    /// while it has none. On a 401 the request is sent once more with a new token.
+    /// </summary>
+    public IAnalyticsTokenProvider? TokenProvider { get; set; }
     
     /// <summary>
     /// The identity of this installation
