@@ -179,68 +179,12 @@ test('an explicit cookie name is kept as is, and still gets the domain', functio
     same(null, $b->written['mine'][2]);
 });
 
-test('migrates a legacy consent answer to the new name', function () {
-    foreach (['0' => true, '1' => false] as $value => $answer) {
-        $a = client(['web' => ['cookieDomain' => 'example.com']]);
-        $a->cookies['_vau_off'] = (string)$value;
-        same($answer, $a->consentAnswer());
-        same($answer, $a->consentAnswer());
-        same((string)$value, $a->cookies['__Secure-vau_off']);
-        same('example.com', $a->written['__Secure-vau_off'][2]);
-        same(true, $a->written['__Secure-vau_off'][1] > time() + 389 * 86400);
-        same(false, isset($a->cookies['_vau_off']));
-        same(['', 1, null], $a->written['_vau_off']);
-    }
-});
-
-test('migrates a legacy install id: same id, new cookie, legacy deleted', function () {
-    $legacy = '11111111-0000-4000-8000-000011111111';
-    $a = client();
-    $a->cookies['_vau'] = $legacy;
-    same($legacy, $a->getInstallId());
-    same($legacy, $a->cookies['__Host-vau']);
-    same(true, $a->written['__Host-vau'][1] > time() + 389 * 86400);
-    same(null, $a->written['__Host-vau'][2]);
-    same(false, isset($a->cookies['_vau']));
-    same(['', 1, null], $a->written['_vau']);
-});
-
-test('uses the legacy values without rewriting once the output has started', function () {
-    $legacy = '11111111-0000-4000-8000-000011111111';
-    $a = client();
-    $a->sent = true;
-    $a->cookies['_vau'] = $legacy;
-    $a->cookies['_vau_off'] = '0';
-    same(true, $a->consentAnswer());
-    same($legacy, $a->getInstallId());
-    same([], $a->written);
-    same('0', $a->cookies['_vau_off']);
-});
-
-test('does not migrate when the effective name is the legacy one', function () {
-    $a = client(['web' => ['cookieName' => '_vau', 'optOutCookieName' => '_vau_off']]);
-    $a->cookies['_vau_off'] = '1';
-    same(false, $a->consentAnswer());
-    same([], $a->written);
-});
-
-test('a new cookie outranks the legacy one', function () {
-    $a = client();
-    $a->cookies['__Host-vau_off'] = '0';
-    $a->cookies['_vau_off'] = '1';
-    same(true, $a->consentAnswer());
-    same([], $a->written);
-});
-
-test('opposing deletes the identity cookie under the new and the legacy name', function () {
+test('opposing deletes the identity cookie', function () {
     $a = client(['web' => ['cookieDomain' => 'example.com']]);
     $a->cookies['__Secure-vau'] = '11111111-0000-4000-8000-000011111111';
-    $a->cookies['_vau'] = '22222222-0000-4000-8000-000022222222';
     $a->setOptedOut(true);
     same(['', 1, 'example.com'], $a->written['__Secure-vau']);
-    same(['', 1, null], $a->written['_vau']);
     same(false, isset($a->cookies['__Secure-vau']));
-    same(false, isset($a->cookies['_vau']));
     same('1', $a->cookies['__Secure-vau_off']);
 });
 

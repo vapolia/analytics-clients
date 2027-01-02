@@ -28,11 +28,6 @@ public sealed class AnalyticsWebOptions
     internal string AnswerCookie => OptOutCookieName ?? Prefix + "vau_off";
     string Prefix => string.IsNullOrEmpty(CookieDomain) ? "__Host-" : "__Secure-";
 
-    // The names before the prefixes. A visitor still holding them is moved to the current names on the next request.
-    // This move can be removed from 2027-01-01.
-    internal const string LegacyIdCookie = "_vau";
-    internal const string LegacyAnswerCookie = "_vau_off";
-
     /// <summary>
     /// Whether this visitor requires consent before anything is stored, given the BCP-47 tag read
     /// from <c>Accept-Language</c> — null when the header says none. Consulted only while the visitor

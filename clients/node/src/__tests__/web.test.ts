@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebAnalytics, type WebOptions } from '../web/visitor.js';
 import { localeRequiresPriorConsent, splitBcp47 } from '../web/consent.js';
-import { collector, INSTALL, newClient, OTHER } from './support.js';
+import { collector, INSTALL, newClient } from './support.js';
 
 function web(options: WebOptions = {}) {
   const col = collector();
@@ -88,9 +88,7 @@ describe('Visitor', () => {
     expect(requests).toHaveLength(0);
     expect(setCookies(headers)).toEqual([
       expect.stringMatching(/^__Host-vau_off=1; /),
-      expect.stringMatching(/^_vau_off=; Max-Age=0; /),
       expect.stringMatching(/^__Host-vau=; Max-Age=0; /),
-      expect.stringMatching(/^_vau=; Max-Age=0; /),
     ]);
   });
 
@@ -147,7 +145,6 @@ describe('cookie names and domain', () => {
     expect(setCookies(headers)).toEqual([
       expect.stringMatching(/^__Secure-vau=[0-9a-f-]{36}; .*Path=\/; Domain=example\.com; Secure; HttpOnly/),
       expect.stringMatching(/^__Secure-vau_off=0; .*Domain=example\.com; Secure/),
-      expect.stringMatching(/^_vau_off=; Max-Age=0; (?!.*Domain)/),
     ]);
   });
 
@@ -166,84 +163,17 @@ describe('cookie names and domain', () => {
     expect(setCookies(headers)).toEqual([
       expect.stringMatching(/^my_id=[0-9a-f-]{36}; .*Domain=example\.com/),
       expect.stringMatching(/^my_off=1; .*Domain=example\.com/),
-      expect.stringMatching(/^_vau_off=; Max-Age=0; (?!.*Domain)/),
       expect.stringMatching(/^my_id=; Max-Age=0; .*Domain=example\.com/),
-      expect.stringMatching(/^_vau=; Max-Age=0; (?!.*Domain)/),
     ]);
   });
 
-  it('migrates the legacy consent cookie', () => {
-    const { analytics } = web({ requiresPriorConsent: true });
-    const headers = new Headers();
-    const visitor = analytics.forFetch(request({ cookie: '_vau_off=1' }), headers);
-
-    expect(visitor.consentAnswer).toBe(false);
-    expect(visitor.consentAnswer).toBe(false);
-    expect(setCookies(headers)).toEqual([
-      expect.stringMatching(/^__Host-vau_off=1; Max-Age=33696000; /),
-      expect.stringMatching(/^_vau_off=; Max-Age=0; /),
-    ]);
-  });
-
-  it('migrates the legacy id and restarts its lifetime', async () => {
-    const { analytics, client, requests } = web({ requiresPriorConsent: false });
-    const headers = new Headers();
-    analytics.forFetch(request({ cookie: `_vau=${INSTALL}` }), headers).track('page_view');
-    await client.flush();
-
-    expect(requests[0]!.body).toMatchObject({ installId: INSTALL });
-    expect(setCookies(headers)).toEqual([
-      expect.stringMatching(new RegExp(`^__Host-vau=${INSTALL}; Max-Age=33696000; `)),
-      expect.stringMatching(/^_vau=; Max-Age=0; /),
-    ]);
-  });
-
-  it('prefers the current cookies over the legacy ones', () => {
-    const { analytics } = web({ requiresPriorConsent: false });
-    const headers = new Headers();
-    const cookie = `__Host-vau=${INSTALL}; __Host-vau_off=0; _vau=${OTHER}; _vau_off=1`;
-    const visitor = analytics.forFetch(request({ cookie }), headers);
-
-    expect(visitor.consentAnswer).toBe(true);
-    expect(visitor.installId).toBe(INSTALL);
-    expect(setCookies(headers)).toHaveLength(0);
-  });
-
-  it('uses the legacy values without rewriting once the headers are sent', () => {
-    const { analytics } = web({ requiresPriorConsent: true });
-    const visitor = analytics.forNode(
-      { headers: { cookie: `_vau=${INSTALL}; _vau_off=0` } } as unknown as IncomingMessage,
-      {
-        headersSent: true,
-        getHeader: () => undefined,
-        setHeader: () => {
-          throw new Error('too late');
-        },
-      } as unknown as ServerResponse
-    );
-
-    expect(visitor.consentAnswer).toBe(true);
-    expect(visitor.installId).toBe(INSTALL);
-  });
-
-  it('does not migrate when the explicit names are the legacy ones', () => {
-    const { analytics } = web({ requiresPriorConsent: false, cookieName: '_vau', optOutCookieName: '_vau_off' });
-    const headers = new Headers();
-    const visitor = analytics.forFetch(request({ cookie: `_vau=${INSTALL}; _vau_off=0` }), headers);
-
-    expect(visitor.installId).toBe(INSTALL);
-    expect(visitor.consentAnswer).toBe(true);
-    expect(setCookies(headers)).toHaveLength(0);
-  });
-
-  it('deletes the id under both names on opposition, with the same Domain as the write', () => {
+  it('deletes the id on opposition, with the same Domain as the write', () => {
     const { analytics } = web({ requiresPriorConsent: false, cookieDomain: 'example.com' });
     const headers = new Headers();
-    analytics.forFetch(request({ cookie: `_vau=${INSTALL}` }), headers).setOptedOut(true);
+    analytics.forFetch(request({ cookie: `__Secure-vau=${INSTALL}` }), headers).setOptedOut(true);
 
     const cookies = setCookies(headers);
     expect(cookies).toContainEqual(expect.stringMatching(/^__Secure-vau=; Max-Age=0; .*Domain=example\.com/));
-    expect(cookies).toContainEqual(expect.stringMatching(/^_vau=; Max-Age=0; (?!.*Domain)/));
   });
 });
 

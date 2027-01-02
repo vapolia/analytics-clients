@@ -110,7 +110,7 @@ Every client behaves the same:
 | Client | Section |
 |---|---|
 | .NET | [README](dotnet/README.md#a-server-token-renewed-by-itself), package `Vapolia.Analytics.Client.AspNetCore` 1.1.0-beta.12 and later |
-| Node | [README](node/README.md#a-server-token-renewed-by-itself) |
+| Node | [README](node/README.md#a-server-token-renewed-by-itself), package `@vapolia/analytics-node` 1.3.0 and later |
 | Go | [README](go/README.md#a-server-token-renewed-by-itself), server client only |
 | Rust | [README](rust/README.md#a-server-token-renewed-by-itself), `oidc` feature |
 | PHP | [README](php/README.md#a-server-token-renewed-by-itself). The processes share the token through a file |

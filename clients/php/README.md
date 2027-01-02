@@ -42,10 +42,6 @@ With `web.cookieDomain` set, the cookies are named `__Secure-vau` and `__Secure-
 A name set with `cookieName` or `optOutCookieName` is used as is.
 Every write and every deletion of a cookie uses the same domain.
 
-Earlier versions named the cookies `_vau` and `_vau_off`.
-When the new cookie is absent, the legacy value is read and the cookie is rewritten under the new name, with a full lifetime, and the legacy cookie is deleted.
-When the output has already started, the legacy value is used for the request and the rewrite waits for the next one.
-
 A cookie can only be written before the output starts. A visitor seen for the first time after the output started is measured from the next request.
 A CLI script or a cron job has no visitor and is not measured.
 
@@ -62,7 +58,7 @@ While the visitor has not answered, `isOptedOut()` reads, in this order:
 
 Until the visitor accepts under a prior-consent regime, no cookie is written and nothing is sent.
 Accepting writes `__Host-vau_off=0`, which outranks the regime on the next requests.
-Refusing writes `__Host-vau_off=1`, deletes `__Host-vau` and `_vau` and drops the visitor's queued events.
+Refusing writes `__Host-vau_off=1`, deletes `__Host-vau` and drops the visitor's queued events.
 
 ```php
 if ($analytics->consentAnswer() === null)

@@ -132,8 +132,6 @@ Web options: `requiresPriorConsent`, `requiresPriorConsentForLocale`, `cookieNam
 
 The default names carry the `__Host-` prefix, which requires Secure, `Path=/` and no Domain attribute. With `cookieDomain` set, both cookies are written with `Domain=<cookieDomain>` and the names become `__Secure-vau` and `__Secure-vau_off`. A name set in `cookieName` or `optOutCookieName` is used as is.
 
-Visitors who still carry the legacy `_vau` and `_vau_off` cookies are migrated on their next request. The consent answer and the install id are rewritten under the new names with a full lifetime, and the legacy cookies are deleted. Nothing is migrated when the effective name is the legacy one.
-
 ### Relay for a JavaScript front end
 
 A site whose pages render in the browser posts its events to the Node backend on the same domain, and the backend emits them. `web.relay(options)` serves the same three endpoints as the ASP.NET Core relay, matched on the last segment of the path:

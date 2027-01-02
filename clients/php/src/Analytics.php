@@ -13,7 +13,7 @@ namespace Vapolia\Analytics;
  */
 class Analytics
 {
-    public const VERSION = '1.2.0';
+    public const VERSION = '1.3.0';
 
     // Limits mirrored from the collector, which applies them again on arrival.
     public const MAX_EVENTS_PER_BATCH = 100;
@@ -23,9 +23,6 @@ class Analytics
 
     private const DAY_MS = 86400000;
     private const NO_TOKEN = -1;
-    // The names before the prefixes. The move to the current names can be removed from 2027-01-01.
-    private const LEGACY_COOKIE_NAME = '_vau';
-    private const LEGACY_OPT_OUT_COOKIE_NAME = '_vau_off';
 
     /**
      * The default answer for `requiresPriorConsent`: the EEA outside France, Italy, Spain and the
@@ -192,8 +189,6 @@ class Analytics
             return $this->answer;
 
         $cookie = $this->readCookie($this->options['optOutCookieName']);
-        if ($cookie === null)
-            $cookie = $this->migrateLegacyConsent();
         if ($cookie === '1')
             return false;
         if ($cookie === '0')
@@ -211,9 +206,7 @@ class Analytics
         $this->answer = !$value;
 
         if ($value) {
-            $installId = $this->installId
-                ?? self::installId($this->readCookie($this->options['cookieName']))
-                ?? self::installId($this->readCookie(self::LEGACY_COOKIE_NAME));
+            $installId = $this->installId ?? self::installId($this->readCookie($this->options['cookieName']));
             $this->installId = null;
             if ($installId !== null)
                 $this->queue = array_values(array_filter($this->queue, fn($item) => $item['installId'] !== $installId));
@@ -227,11 +220,8 @@ class Analytics
         $expires = time() + intdiv($this->options['optOutLifetimeMs'], 1000);
         // "0", not a deletion: an acceptance has to outrank requiresPriorConsent on the next request.
         $this->writeCookie($this->options['optOutCookieName'], $value ? '1' : '0', $expires, $this->options['cookieDomain']);
-        if ($value) {
+        if ($value)
             $this->writeCookie($this->options['cookieName'], '', 1, $this->options['cookieDomain']);
-            if ($this->options['cookieName'] !== self::LEGACY_COOKIE_NAME)
-                $this->writeCookie(self::LEGACY_COOKIE_NAME, '', 1);
-        }
     }
 
     /**
@@ -258,18 +248,6 @@ class Analytics
         $fromCookie = self::installId($this->readCookie($this->options['cookieName']));
         if ($fromCookie !== null)
             return $this->installId = $fromCookie;
-
-        $legacy = $this->options['cookieName'] !== self::LEGACY_COOKIE_NAME
-            ? self::installId($this->readCookie(self::LEGACY_COOKIE_NAME))
-            : null;
-        if ($legacy !== null) {
-            // One-time migration: the id is kept, the cookie moves to its new name.
-            if (!$this->headersSent()) {
-                $this->writeCookie($this->options['cookieName'], $legacy, time() + intdiv($this->options['installIdLifetimeMs'], 1000), $this->options['cookieDomain']);
-                $this->writeCookie(self::LEGACY_COOKIE_NAME, '', 1);
-            }
-            return $this->installId = $legacy;
-        }
 
         // A cookie can only be set before the output starts. The visitor is then measured on the
         // next request.
@@ -358,28 +336,6 @@ class Analytics
         if ($domain !== null)
             $attributes['domain'] = $domain;
         setcookie($name, $value, $attributes);
-    }
-
-    /**
-     * Reads the consent answer from the legacy `_vau_off` cookie when the current one is absent,
-     * and moves it to the current name when the output has not started. Returns '0', '1' or null.
-     */
-    private function migrateLegacyConsent(): ?string
-    {
-        if ($this->options['optOutCookieName'] === self::LEGACY_OPT_OUT_COOKIE_NAME)
-            return null;
-
-        $legacy = $this->readCookie(self::LEGACY_OPT_OUT_COOKIE_NAME);
-        if ($legacy !== '0' && $legacy !== '1')
-            return null;
-
-        if (!$this->headersSent()) {
-            $this->writeCookie($this->options['optOutCookieName'], $legacy, time() + intdiv($this->options['optOutLifetimeMs'], 1000), $this->options['cookieDomain']);
-            $this->writeCookie(self::LEGACY_OPT_OUT_COOKIE_NAME, '', 1);
-        }
-        // Memoized, so the rewrite happens once per request.
-        $this->answer = $legacy === '0';
-        return $legacy;
     }
 
     protected function headersSent(): bool

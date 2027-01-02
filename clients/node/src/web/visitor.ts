@@ -8,9 +8,6 @@ import { localeRequiresPriorConsent, preferredLanguage, splitBcp47 } from './con
 import { Relay, type RelayOptions } from './relay.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-// The names before the prefixes. The move to the current names can be removed from 2027-01-01.
-const LEGACY_ID_COOKIE = '_vau';
-const LEGACY_OPT_OUT_COOKIE = '_vau_off';
 
 export type WebRequest = IncomingMessage | Request;
 
@@ -108,33 +105,12 @@ export class Visitor {
     const cookie = this.adapter.cookie(this.web.optOutCookieName);
     if (cookie === '1') return false;
     if (cookie === '0') return true;
-    return this.migrateConsent();
+    return undefined;
   }
 
-  /** Adopts the answer of the legacy consent cookie, and moves it to the current name when possible. */
-  private migrateConsent(): boolean | undefined {
-    const { optOutCookieName, optOutLifetimeMs, cookieDomain } = this.web;
-    if (optOutCookieName === LEGACY_OPT_OUT_COOKIE) return undefined;
-
-    const legacy = this.adapter.cookie(LEGACY_OPT_OUT_COOKIE);
-    if (legacy !== '0' && legacy !== '1') return undefined;
-
-    if (this.adapter.canSetCookies()) {
-      this.adapter.setCookie(optOutCookieName, legacy, Math.floor(optOutLifetimeMs / 1000), cookieDomain);
-      this.adapter.setCookie(LEGACY_OPT_OUT_COOKIE, '', 0);
-    }
-    this.answer = legacy === '0';
-    return this.answer;
-  }
-
-  /** The id of the current cookie, else the legacy one. Only valid ids are returned. */
-  private idFromCookies(): { id: string; legacy: boolean } | undefined {
-    const current = clean.installId(this.adapter.cookie(this.web.cookieName));
-    if (current !== undefined) return { id: current, legacy: false };
-    if (this.web.cookieName === LEGACY_ID_COOKIE) return undefined;
-
-    const legacy = clean.installId(this.adapter.cookie(LEGACY_ID_COOKIE));
-    return legacy === undefined ? undefined : { id: legacy, legacy: true };
+  /** The id of the cookie, undefined when absent or invalid. */
+  private idFromCookie(): string | undefined {
+    return clean.installId(this.adapter.cookie(this.web.cookieName));
   }
 
   /** Whether the regime of this request requires consent before anything is stored, whatever the answer. */
@@ -159,15 +135,8 @@ export class Visitor {
     if (this.isOptedOut) return undefined;
     if (this.id !== undefined) return this.id;
 
-    const fromCookie = this.idFromCookies();
-    if (fromCookie !== undefined) {
-      // A legacy id is adopted: written under the current name, the legacy cookie deleted.
-      if (fromCookie.legacy && this.adapter.canSetCookies()) {
-        this.adapter.setCookie(this.web.cookieName, fromCookie.id, Math.floor(this.web.installIdLifetimeMs / 1000), this.web.cookieDomain);
-        this.adapter.setCookie(LEGACY_ID_COOKIE, '', 0);
-      }
-      return (this.id = fromCookie.id);
-    }
+    const fromCookie = this.idFromCookie();
+    if (fromCookie !== undefined) return (this.id = fromCookie);
 
     // Too late for a cookie: the visitor is measured on the next request.
     if (!this.adapter.canSetCookies()) return undefined;
@@ -184,13 +153,13 @@ export class Visitor {
 
   /**
    * The right of opposition, and the consent banner's two buttons. Call it before the headers are
-   * sent. Opposing drops this visitor's buffered events and deletes the identity cookie under its current and legacy names.
+   * sent. Opposing drops this visitor's buffered events and deletes the identity cookie.
    */
   setOptedOut(value: boolean): void {
     this.answer = !value;
 
     if (value) {
-      const id = this.id ?? this.idFromCookies()?.id;
+      const id = this.id ?? this.idFromCookie();
       this.id = undefined;
       if (id !== undefined) this.client.discard(id);
     }
@@ -200,11 +169,7 @@ export class Visitor {
     // "0", not a deletion: an acceptance has to outrank requiresPriorConsent on the next request.
     const { cookieName, optOutCookieName, cookieDomain } = this.web;
     this.adapter.setCookie(optOutCookieName, value ? '1' : '0', Math.floor(this.web.optOutLifetimeMs / 1000), cookieDomain);
-    if (optOutCookieName !== LEGACY_OPT_OUT_COOKIE) this.adapter.setCookie(LEGACY_OPT_OUT_COOKIE, '', 0);
-    if (value) {
-      this.adapter.setCookie(cookieName, '', 0, cookieDomain);
-      if (cookieName !== LEGACY_ID_COOKIE) this.adapter.setCookie(LEGACY_ID_COOKIE, '', 0);
-    }
+    if (value) this.adapter.setCookie(cookieName, '', 0, cookieDomain);
   }
 
   /** Queues one event for this visitor. Never throws. */

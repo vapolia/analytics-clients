@@ -237,7 +237,6 @@ Two consequences:
 
 Both cookies stay on the host that set them. To share them with the subdomains of a site, set `WebOptions.CookieDomain` to `.example.com`: they are then named `__Secure-vau` and `__Secure-vau_off`.
 `WebOptions.CookieName` and `WebOptions.OptOutCookieName` replace these names.
-A visitor holding the earlier `_vau` and `_vau_off` cookies keeps the id and the answer: the next request writes them under the current names and deletes the earlier ones.
 
 Right of opposition: inject `IInstallContext` and set `IsOptedOut` from a server-rendered form post. The events of that visitor still in the queue are discarded.
 

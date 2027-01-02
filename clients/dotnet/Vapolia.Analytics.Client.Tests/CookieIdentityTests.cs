@@ -152,48 +152,6 @@ public class CookieIdentityTests
         Assert.IsTrue(context.Response.Headers.SetCookie.ToString().StartsWith($"visitor={id}", StringComparison.Ordinal));
     }
 
-    [TestMethod]
-    public void ALegacyIdIsMovedToTheCurrentName()
-    {
-        var (provider, context) = Create();
-        context.Request.Headers.Cookie = $"_vau={InstallId}";
-
-        Assert.AreEqual(InstallId, provider.InstallId);
-        Assert.AreEqual(InstallId, provider.InstallId);
-
-        var setCookies = context.Response.Headers.SetCookie.ToArray();
-        Assert.HasCount(2, setCookies);
-        Assert.IsTrue(setCookies[0]!.StartsWith($"__Host-vau={InstallId}", StringComparison.Ordinal), setCookies[0]);
-        Assert.IsTrue(setCookies[1]!.StartsWith("_vau=;", StringComparison.Ordinal), setCookies[1]);
-    }
-
-    [TestMethod]
-    public void ALegacyAnswerIsMovedToTheCurrentName()
-    {
-        var (provider, context) = Create();
-        context.Request.Headers.Cookie = "_vau_off=1";
-
-        Assert.IsTrue(provider.IsOptedOut);
-        Assert.IsTrue(provider.IsOptedOut);
-
-        var setCookies = context.Response.Headers.SetCookie.ToArray();
-        Assert.HasCount(2, setCookies);
-        Assert.IsTrue(setCookies[0]!.StartsWith("__Host-vau_off=1", StringComparison.Ordinal), setCookies[0]);
-        Assert.IsTrue(setCookies[1]!.StartsWith("_vau_off=;", StringComparison.Ordinal), setCookies[1]);
-    }
-
-    [TestMethod]
-    public void OpposingDeletesTheLegacyIdToo()
-    {
-        var (provider, context) = Create(cookie: InstallId);
-
-        provider.IsOptedOut = true;
-
-        var setCookies = context.Response.Headers.SetCookie.ToArray();
-        Assert.IsTrue(setCookies.Any(c => c!.StartsWith("__Host-vau=;", StringComparison.Ordinal)), string.Join(" | ", setCookies));
-        Assert.IsTrue(setCookies.Any(c => c!.StartsWith("_vau=;", StringComparison.Ordinal)), string.Join(" | ", setCookies));
-    }
-
     /// A country that asks first: no identity cookie until the banner accepts.
     [TestMethod]
     public void AnUnansweredConsentRegimeGetsNoIdAndNoCookie()

@@ -40,7 +40,7 @@ public sealed class CookieInstallIdentityProvider(IHttpContextAccessor accessor,
             {
                 var installId = context.Items.TryGetValue(ItemKey, out var cached) && cached is string id
                     ? id
-                    : Clean.InstallId(context.Request.Cookies[Web.IdCookie]) ?? LegacyInstallId(context);
+                    : Clean.InstallId(context.Request.Cookies[Web.IdCookie]);
                 context.Items.Remove(ItemKey);
                 if (installId is not null)
                     Sender?.Invoke()?.Purge(installId);
@@ -54,15 +54,9 @@ public sealed class CookieInstallIdentityProvider(IHttpContextAccessor accessor,
 
             // "0", not a deletion: an acceptance has to outrank RequiresPriorConsent on the next request.
             context.Response.Cookies.Append(Web.AnswerCookie, value ? "1" : "0", Cookie(options.AdvancedOptions.OptOutLifetime));
-            if (Web.AnswerCookie != AnalyticsWebOptions.LegacyAnswerCookie)
-                DeleteLegacy(context, AnalyticsWebOptions.LegacyAnswerCookie);
 
             if (value)
-            {
                 context.Response.Cookies.Delete(Web.IdCookie, Cookie(TimeSpan.Zero));
-                if (Web.IdCookie != AnalyticsWebOptions.LegacyIdCookie)
-                    DeleteLegacy(context, AnalyticsWebOptions.LegacyIdCookie);
-            }
         }
     }
 
@@ -80,14 +74,6 @@ public sealed class CookieInstallIdentityProvider(IHttpContextAccessor accessor,
         Expires = DateTimeOffset.UtcNow.Add(lifetime),
     };
 
-    /// <summary>The id held under the name used before the prefixes, when the current name is another one.</summary>
-    string? LegacyInstallId(HttpContext context)
-        => Web.IdCookie == AnalyticsWebOptions.LegacyIdCookie ? null : Clean.InstallId(context.Request.Cookies[AnalyticsWebOptions.LegacyIdCookie]);
-
-    // The legacy cookies were set on the host, with no domain.
-    static void DeleteLegacy(HttpContext context, string name)
-        => context.Response.Cookies.Delete(name, new CookieOptions { Path = "/", Secure = true });
-
     /// <summary>
     /// The visitor's answer: true accepted, false refused, null unanswered. Read from
     /// <see cref="AnalyticsWebOptions.OptOutCookieName"/>, or from <see cref="IsOptedOut"/> when it was
@@ -104,24 +90,7 @@ public sealed class CookieInstallIdentityProvider(IHttpContextAccessor accessor,
             if (context.Items.TryGetValue(AnswerKey, out var answered) && answered is bool answer)
                 return answer;
 
-            var current = Read(context.Request.Cookies[Web.AnswerCookie]);
-            if (current is not null || Web.AnswerCookie == AnalyticsWebOptions.LegacyAnswerCookie)
-                return current;
-
-            // An answer given under the legacy name is moved to the current one.
-            if (Read(context.Request.Cookies[AnalyticsWebOptions.LegacyAnswerCookie]) is not { } legacy)
-                return null;
-
-            context.Items[AnswerKey] = legacy;
-            if (!context.Response.HasStarted)
-            {
-                context.Response.Cookies.Append(Web.AnswerCookie, legacy ? "0" : "1", Cookie(options.AdvancedOptions.OptOutLifetime));
-                DeleteLegacy(context, AnalyticsWebOptions.LegacyAnswerCookie);
-            }
-
-            return legacy;
-
-            static bool? Read(string? value) => value switch
+            return context.Request.Cookies[Web.AnswerCookie] switch
             {
                 "1" => false,
                 "0" => true,
@@ -176,19 +145,6 @@ public sealed class CookieInstallIdentityProvider(IHttpContextAccessor accessor,
             {
                 context.Items[ItemKey] = fromCookie;
                 return fromCookie;
-            }
-
-            // An id held under the legacy name is moved to the current one, with a full lifetime: the only extension an id ever gets.
-            if (LegacyInstallId(context) is { } legacy)
-            {
-                context.Items[ItemKey] = legacy;
-                if (!context.Response.HasStarted)
-                {
-                    context.Response.Cookies.Append(Web.IdCookie, legacy, Cookie(options.AdvancedOptions.InstallIdLifetime));
-                    DeleteLegacy(context, AnalyticsWebOptions.LegacyIdCookie);
-                }
-
-                return legacy;
             }
 
             // A cookie can only be set before the response starts. After that the visitor is measured on
